@@ -156,4 +156,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd out && sha256sum * > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "Rusty Lobby $GITHUB_REF_NAME (untested)" --notes "Untested pre-release. The app was tried against stand-in servers, on an emulated phone and on Windows and Linux machines, not yet with real Fluxer or Stoat accounts or on a real phone." ./*
+          title="Rusty Lobby $GITHUB_REF_NAME (untested)"
+          notes="Untested pre-release. The app was tried against stand-in servers on an emulated phone and on Windows and Linux machines, not yet with real Fluxer or Stoat accounts or on a real phone."
+          # Made on GitHub's website, the release is already there and only needs its files.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "$title" --notes "$notes"
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber ./*
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "$title" --notes "$notes" ./*
+          fi
