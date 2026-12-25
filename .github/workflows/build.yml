@@ -12,21 +12,32 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Lets the other systems finish and fill their caches when a fix for one is pushed.
+  cancel-in-progress: false
 
 jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Known security holes in dependencies
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+
   linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with: { toolchain: stable }
       - name: Compiler and libraries
         run: |
           # WebRTC's bundled C++ library needs clang 21 or later.
           wget -qO llvm.sh https://apt.llvm.org/llvm.sh && sudo bash llvm.sh 21
           sudo apt-get install -y libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev libpulse-dev libglib2.0-dev libgl-dev libx11-dev libxext-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev libxtst-dev libdrm-dev libgbm-dev libva-dev
           echo "CC=clang-21" >> "$GITHUB_ENV"; echo "CXX=clang++-21" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --workspace --locked
       - name: Two-person call on a real LiveKit server
         run: |
@@ -38,30 +49,31 @@ jobs:
       - run: |
           mkdir -p out/rusty-lobby && cp target/release/rusty-lobby assets/icon.png LICENSE README.md out/rusty-lobby/
           tar -C out -czf RustyLobby-linux-x86_64.tar.gz rusty-lobby
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: linux, path: RustyLobby-linux-x86_64.tar.gz }
 
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with: { toolchain: stable }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release --locked -p rusty-lobby --bin rusty-lobby
       - shell: bash
         run: |
           mkdir out && cp target/release/rusty-lobby.exe LICENSE README.md out/
           7z a RustyLobby-windows-x86_64.zip ./out/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: windows, path: RustyLobby-windows-x86_64.zip }
 
   android:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "aarch64-linux-android,x86_64-linux-android" }
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with: { toolchain: stable, targets: "aarch64-linux-android,x86_64-linux-android" }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with: { distribution: temurin, java-version: "17" }
       - name: Android tools
         run: |
@@ -70,9 +82,10 @@ jobs:
           $sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "ANDROID_BUILD_TOOLS_VERSION=35.0.0" >> "$GITHUB_ENV"
-          echo "ANDROID_PLATFORM=android-35" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
+          # Named outright: cargo-ndk sets ANDROID_PLATFORM to the oldest supported version, which has no SDK here.
+          echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-35/android.jar" >> "$GITHUB_ENV"
+          echo "ANDROID_D8_JAR=$ANDROID_HOME/build-tools/35.0.0/lib/d8.jar" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo install cargo-ndk --locked
       - name: Rust
         run: cargo ndk -t arm64-v8a -t x86_64 -P 26 -o android/app/src/main/jniLibs build --release --locked -p rusty-lobby --lib
@@ -94,14 +107,14 @@ jobs:
             { echo "RL_KEYSTORE=$RUNNER_TEMP/release.jks"; echo "RL_KEYSTORE_PASSWORD=$PASSWORD"; echo "RL_KEY_ALIAS=$ALIAS"; } >> "$GITHUB_ENV"
           fi
           echo "RL_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with: { gradle-version: "8.11.1" }
       - run: gradle --no-daemon assembleRelease
         working-directory: android
       - run: |
           cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk RustyLobby-android-arm64.apk
           cp android/app/build/outputs/apk/release/app-x86_64-release.apk RustyLobby-android-x86_64.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: android, path: "RustyLobby-android-*.apk" }
 
   release:
@@ -111,7 +124,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { merge-multiple: true, path: out }
       - env:
           GH_TOKEN: ${{ github.token }}

@@ -71,6 +71,7 @@ enum Cmd {
     Deaf(bool),
     Watch(String, Feed, bool),
     Silence(String, bool),
+    Video(bool),
     Share(Option<Source>),
     Leave,
 }
@@ -96,6 +97,8 @@ impl Voice {
     pub fn watch(&self, user: &str, feed: Feed, on: bool) { let _ = self.cmd.send(Cmd::Watch(user.into(), feed, on)); }
     /// Mutes one person for us only.
     pub fn silence(&self, user: &str, on: bool) { let _ = self.cmd.send(Cmd::Silence(user.into(), on)); }
+    /// Off while no video is on screen: the server stops sending it.
+    pub fn show_video(&self, on: bool) { let _ = self.cmd.send(Cmd::Video(on)); }
     pub fn share(&self, what: Option<Source>) { let _ = self.cmd.send(Cmd::Share(what)); }
     pub fn leave(&self) { let _ = self.cmd.send(Cmd::Leave); }
 }
@@ -129,6 +132,7 @@ struct Shared {
     silenced: HashSet<String>,
     /// Screens someone chose to watch. Their sound comes with them.
     watching: HashSet<(String, Feed)>,
+    video: bool,
 }
 
 impl Shared {
@@ -185,7 +189,7 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
     };
     let _ = tx.send(Event::Connected { mic: mic_state });
 
-    let st = Arc::new(Mutex::new(Shared { deaf: opts.deaf, silenced: HashSet::new(), watching: HashSet::new() }));
+    let st = Arc::new(Mutex::new(Shared { deaf: opts.deaf, silenced: HashSet::new(), watching: HashSet::new(), video: true }));
     let mut readers: HashMap<TrackSid, tokio::task::JoinHandle<()>> = HashMap::new();
     let mut sharing: Option<share::Sharing> = None;
     let mut speaking: Vec<String> = vec![];
@@ -218,6 +222,12 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
                         for t in p.track_publications().values() { t.set_subscribed(st.lock().unwrap().wants(&u, t)) }
                     }
                 }
+                Some(Cmd::Video(on)) => {
+                    st.lock().unwrap().video = on;
+                    for p in room.remote_participants().values() {
+                        for t in p.track_publications().values().filter(|t| feed_of(t.source()).is_some() && t.is_subscribed()) { t.set_enabled(on) }
+                    }
+                }
                 Some(Cmd::Share(None)) => if let Some(s) = sharing.take() { s.stop(&me).await; let _ = tx.send(Event::Sharing(false)); },
                 Some(Cmd::Share(Some(src))) => {
                     if let Some(s) = sharing.take() { s.stop(&me).await }
@@ -245,6 +255,7 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
                     match track {
                         RemoteTrack::Audio(a) => if st.lock().unwrap().hears(&user) { a.enable() } else { a.disable() },
                         RemoteTrack::Video(v) => if let Some(f) = feed_of(publication.source()) {
+                            if !st.lock().unwrap().video { publication.set_enabled(false) }
                             readers.insert(publication.sid(), tokio::spawn(read(v, user, f, tx.clone())));
                         }
                     }

@@ -3,6 +3,45 @@
 use rl_core::FilePart;
 use std::path::PathBuf;
 
+/// Windows Credential Manager or the Linux desktop's keyring holds the vault's key.
+pub struct Keys;
+
+impl rl_core::vault::KeyStore for Keys {
+    fn seal(&self, key: &[u8]) -> Result<Vec<u8>, String> {
+        // A name of its own each time, so a failed change never destroys the key still in use.
+        let name = format!("vault-{}", rl_core::now_ms());
+        keyring::Entry::new("Rusty Lobby", &name).and_then(|e| e.set_secret(key)).map_err(|e| e.to_string())?;
+        Ok(name.into_bytes())
+    }
+    fn open(&self, sealed: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+        let name = String::from_utf8_lossy(sealed);
+        keyring::Entry::new("Rusty Lobby", &name).and_then(|e| e.get_secret()).map(Into::into).map_err(|e| format!("The system's key storage didn't answer: {e}"))
+    }
+    fn forget(&self, sealed: &[u8]) {
+        if let Ok(e) = keyring::Entry::new("Rusty Lobby", &String::from_utf8_lossy(sealed)) { let _ = e.delete_credential(); }
+    }
+}
+
+/// Runs before anything else in the process.
+pub fn harden() {
+    // A crash dump would hold decrypted sign-ins.
+    #[cfg(target_os = "linux")]
+    unsafe { libc::setrlimit(libc::RLIMIT_CORE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 }); }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::{LibraryLoader::*, Threading::*};
+        // The app is often run from Downloads, where a planted DLL would otherwise be loaded.
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
+        SetDllDirectoryW([0u16].as_ptr());
+        // No libraries from network shares or from files marked as low trust. Bits 0, 1 and 2.
+        let images: u32 = 0b111;
+        SetProcessMitigationPolicy(ProcessImageLoadPolicy, (&images as *const u32).cast(), 4);
+        // No injection through old extension points such as AppInit_DLLs and window hooks from other apps.
+        let points: u32 = 1;
+        SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy, (&points as *const u32).cast(), 4);
+    }
+}
+
 pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("RUSTY_LOBBY_DATA") { return d.into() }
     #[cfg(windows)]
@@ -61,3 +100,5 @@ pub fn before_share(then: impl FnOnce(&mut crate::app::App, bool) + 'static) {
 }
 
 pub fn background() {}
+
+pub fn visible() -> bool { true }

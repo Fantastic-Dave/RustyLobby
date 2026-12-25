@@ -149,7 +149,7 @@ pub struct Server {
     pub member_count: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MediaKind {
     Image,
     Video,
@@ -158,7 +158,7 @@ pub enum MediaKind {
     File,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct Attachment {
     pub name: String,
     pub url: String,
@@ -169,7 +169,7 @@ pub struct Attachment {
     pub height: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct Embed {
     pub site: String,
     pub title: String,
@@ -181,7 +181,7 @@ pub struct Embed {
     pub colour: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct Reaction {
     /// What the API expects when reacting: a unicode emoji, `name:id` (Fluxer) or an ID (Stoat).
     pub key: String,
@@ -191,7 +191,7 @@ pub struct Reaction {
     pub me: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct PollAnswer {
     pub id: i64,
     pub text: String,
@@ -199,7 +199,7 @@ pub struct PollAnswer {
     pub me: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct Poll {
     pub question: String,
     pub answers: Vec<PollAnswer>,
@@ -207,14 +207,14 @@ pub struct Poll {
     pub closed: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct Reply {
     pub id: Id,
     pub author: String,
     pub text: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct Message {
     pub id: Id,
     pub channel: Id,

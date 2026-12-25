@@ -8,7 +8,9 @@ pub mod model;
 pub mod rest;
 pub mod settings;
 pub mod stoat;
+pub mod safety;
 pub mod theme;
+pub mod vault;
 
 pub use model::*;
 pub use rest::{ApiError, Result};

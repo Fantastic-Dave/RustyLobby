@@ -36,7 +36,7 @@ impl Pics {
             Some(_) => return None,
             None => {}
         }
-        if !url.starts_with("https://") && !cfg!(debug_assertions) && !url.starts_with("http://192.168.") && !url.starts_with("http://127.0.0.1") { return None }
+        if !url.starts_with("https://") && !url.starts_with("http://192.168.") && !url.starts_with("http://127.0.0.1") { return None }
         self.map.insert(url.into(), Pic::Loading);
         let (http, slots, url) = (self.http.clone(), self.slots.clone(), url.to_string());
         crate::app::go(async move {

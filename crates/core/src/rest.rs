@@ -67,8 +67,24 @@ pub struct Rest {
     pub(crate) headers: HeaderMap,
 }
 
+/// For signed-in requests. Never follows a redirect to another server: Stoat's token travels in a
+/// header of its own, which would be handed to wherever the redirect points.
 pub fn http_client() -> reqwest::Client {
+    build(reqwest::redirect::Policy::custom(|a| {
+        let same = a.previous().last().is_some_and(|p| p.origin() == a.url().origin());
+        if same && a.previous().len() < 5 { a.follow() } else { a.stop() }
+    }))
+}
+
+/// For pictures. Carries no credentials.
+pub fn media_client() -> reqwest::Client {
+    build(reqwest::redirect::Policy::custom(|a| if a.previous().len() < 4 && a.url().scheme() == "https" { a.follow() } else { a.stop() }))
+}
+
+fn build(redirect: reqwest::redirect::Policy) -> reqwest::Client {
     reqwest::Client::builder()
+        .redirect(redirect)
+        .referer(false)
         .user_agent(concat!("RustyLobby/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(120))
@@ -137,7 +153,15 @@ async fn retry_after(res: Response) -> f64 {
 
 async fn parse(res: Response) -> Result<Value> {
     let status = res.status();
-    let text = res.text().await?;
+    // Far beyond any real answer; stops a hostile server from filling memory.
+    const LIMIT: usize = 64 << 20;
+    let mut res = res;
+    let mut raw = vec![];
+    while let Some(c) = res.chunk().await? {
+        if raw.len() + c.len() > LIMIT { return Err(ApiError::local("The server's answer was too large")) }
+        raw.extend_from_slice(&c);
+    }
+    let text = String::from_utf8_lossy(&raw).into_owned();
     let body: Value = if text.is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text)) };
     if status.is_success() {
         return Ok(body);
@@ -163,6 +187,21 @@ pub fn seg(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A server that sends people elsewhere must not take the token along.
+    #[tokio::test]
+    async fn redirects_never_carry_the_token() {
+        use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
+        let (a, b) = (TcpListener::bind("127.0.0.1:0").await.unwrap(), TcpListener::bind("127.0.0.1:0").await.unwrap());
+        let (pa, pb) = (a.local_addr().unwrap().port(), b.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            let (mut s, _) = a.accept().await.unwrap();
+            let _ = s.read(&mut [0; 4096]).await;
+            let _ = s.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{pb}/steal\r\nContent-Length: 0\r\n\r\n").as_bytes()).await;
+        });
+        let r = Rest::new(http_client(), &format!("http://127.0.0.1:{pa}"), &[("X-Session-Token", "secret")]).unwrap();
+        assert!(r.get("/x").await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(300), b.accept()).await.is_err(), "the other server was contacted");
+    }
     #[test]
     fn codes_read_as_words() {
         assert_eq!(words("MISSING_PERMISSIONS"), "Missing permissions");

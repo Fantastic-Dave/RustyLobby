@@ -2,7 +2,7 @@
 //! comes back through [`go`].
 
 use crate::{pics::Pics, platform, App as Ui, *};
-use rl_core::{settings::{Account, Store}, theme, catalogue::{self, Endpoint}, Client, Event, FilePart, Id, Login, Message, Net, OutMessage, Presence, Relation, State, VoiceGrant};
+use rl_core::{safety, settings::{Account, Store}, theme, vault::{self, Opened, Vault}, catalogue::{self, Endpoint}, Client, Event, FilePart, Id, Login, Message, Net, OutMessage, Presence, Relation, State, VoiceGrant};
 use rl_voice::{Event as VEvent, Feed, Options, Source, Voice};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::{cell::RefCell, collections::{HashMap, HashSet}, future::Future, rc::Rc, sync::{atomic::{AtomicBool, Ordering}, Arc, OnceLock}, time::{Duration, Instant}};
@@ -83,6 +83,7 @@ type FormFn = Box<dyn FnOnce(&mut App, Vec<String>)>;
 pub struct App {
     pub ui: Ui,
     pub store: Store,
+    pub vault: Vault,
     pub accs: Vec<Acc>,
     next: u32,
     pub http: reqwest::Client,
@@ -117,6 +118,8 @@ pub struct App {
     pub models: Models,
     pub cache: HashMap<Id, (u64, MsgItem)>,
     pic_timer: bool,
+    save_soon: bool,
+    video_on: bool,
 }
 
 #[derive(Default)]
@@ -140,6 +143,7 @@ pub fn key(acc: u32, id: &str) -> String {
 pub fn run() -> Result<(), slint::PlatformError> {
     let ui = Ui::new()?;
     let store = Store::open(&platform::data_dir());
+    let vault = Vault::new(&platform::data_dir());
     let http = rl_core::rest::http_client();
     let models = Models { servers: Default::default(), channels: Default::default(), messages: Default::default(), people: Default::default(), tiles: Default::default() };
     ui.set_servers(ModelRc::from(models.servers.clone()));
@@ -155,12 +159,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_pick_chip(|c| later(move |app| app.pick_chip(&c.insert)));
     let handle = ui.clone_strong();
     let mut app = App {
-        ui, store, accs: vec![], next: 1, pics: Pics::new(http.clone()), http, server: None, channel: None, last_channel: HashMap::new(), closed: HashSet::new(), loading: false, list: None, context: None, files: vec![], pending: vec![],
-        reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_net: Net::Fluxer, api_open: None, models, cache: HashMap::new(), pic_timer: false,
+        ui, store, vault, accs: vec![], next: 1, pics: Pics::new(rl_core::rest::media_client()), http, server: None, channel: None, last_channel: HashMap::new(), closed: HashSet::new(), loading: false, list: None, context: None, files: vec![], pending: vec![],
+        reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_net: Net::Fluxer, api_open: None, models, cache: HashMap::new(), pic_timer: false, save_soon: false, video_on: true,
     };
     app.apply_theme(true);
-    for cfg in app.store.data.accounts.clone() { app.add_account(cfg) }
-    if !app.accs.is_empty() { app.ui.set_page("chat".into()) }
+    app.unlock(None);
     app.settings_ui();
     app.render();
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -170,6 +173,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let r = handle.run();
     with(|a| {
         a.end_call();
+        a.flush();
         a.accs.clear();
     });
     APP.with(|a| a.borrow_mut().take());
@@ -238,6 +242,7 @@ impl App {
 
     fn on_events(&mut self, id: u32, batch: Vec<Event>) {
         let mut chat = false;
+        let (mut side, mut people) = (false, false);
         for e in batch {
             let here = self.channel.as_ref().filter(|c| c.0 == id).map(|c| c.1.clone());
             match &e {
@@ -258,9 +263,15 @@ impl App {
                     if let Some(n) = &msg.nonce { self.pending.retain(|p| p.msg.nonce.as_ref() != Some(n)) }
                     self.maybe_notify(id, msg);
                 }
-                Event::Reset(_) => chat = true,
-                _ => chat |= here.is_some(),
+                Event::Reset(_) => { chat = true; people = true }
+                Event::MessageEdit(m) => chat |= here.as_ref() == Some(&m.channel),
+                Event::MessagePatch { channel, .. } | Event::MessageGone { channel, .. } | Event::React { channel, .. } | Event::ReactClear { channel, .. } | Event::PollVote { channel, .. } | Event::Typing { channel, .. } => chat |= here.as_ref() == Some(channel),
+                Event::Presence { .. } => people = true,
+                Event::Read { .. } | Event::Voice { .. } | Event::VoicePatch { .. } | Event::Ring { .. } | Event::Connected | Event::Disconnected(_) => {}
+                // Names, roles, emoji and channels can show up inside messages.
+                _ => { chat |= here.is_some(); people = true }
             }
+            side |= !matches!(e, Event::Typing { .. } | Event::React { .. } | Event::ReactClear { .. } | Event::PollVote { .. } | Event::MessageEdit(_) | Event::MessagePatch { .. } | Event::MessageGone { .. });
             let fresh_start = matches!(e, Event::Reset(_));
             let Some(a) = self.acc_mut(id) else { return };
             if let Event::Disconnected(m) = &e { a.note = m.clone() }
@@ -276,12 +287,13 @@ impl App {
                 if self.channel.is_none() && self.server.is_none() { self.ui.set_page("chat".into()) }
             }
         }
-        self.render_side();
+        if side { self.render_side() }
         if chat {
             self.render_chat();
             self.mark_read();
         }
-        if self.ui.get_page() == "friends" || self.ui.get_page() == "people" || self.ui.get_show_people() { self.render_people() }
+        if people && (self.ui.get_page() == "friends" || self.ui.get_page() == "people" || self.ui.get_show_people()) { self.render_people() }
+        if side && self.call.is_some() { self.render_call() }
     }
 
     fn maybe_notify(&mut self, id: u32, m: &Message) {
@@ -300,12 +312,44 @@ impl App {
         platform::notify(&title, &text);
     }
 
-    fn save_accounts(&mut self) {
-        self.store.data.accounts = self.accs.iter().map(|a| a.cfg.clone()).collect();
-        self.save();
+    /// Opens the saved sign-ins and connects them.
+    fn unlock(&mut self, password: Option<&str>) {
+        match self.vault.open(&platform::Keys, password) {
+            Ok(Opened::Accounts(list)) => {
+                // Early builds kept sign-ins with the settings. They move into the vault once.
+                let old = std::mem::take(&mut self.store.data.accounts);
+                let moved = !old.is_empty();
+                for cfg in list.into_iter().chain(old) { self.add_account(cfg) }
+                if moved { self.save_accounts() }
+                self.ui.set_page(if self.accs.is_empty() { "add" } else { "chat" }.into());
+            }
+            Ok(Opened::NeedsPassword) => self.ui.set_page("lock".into()),
+            Ok(Opened::Unprotected) => {
+                // Kept for this run only, and wiped from the old readable file.
+                for cfg in std::mem::take(&mut self.store.data.accounts) { self.add_account(cfg) }
+                self.ui.set_page(if self.accs.is_empty() { "add" } else { "chat" }.into());
+                self.flush()
+            }
+            Err(vault::Error::WrongPassword) => self.ui.set_lock_note("That's not the password".into()),
+            Err(vault::Error::Other(m)) => { self.ui.set_lock_note(m.into()); self.ui.set_page("lock".into()) }
+        }
     }
 
+    fn save_accounts(&mut self) {
+        let list: Vec<Account> = self.accs.iter().map(|a| a.cfg.clone()).collect();
+        if let Err(e) = self.vault.save(&list) { self.toast(&format!("Couldn't save your sign-ins: {e:?}")) }
+        // A sign-in is worth writing straight away.
+        self.flush();
+    }
+
+    /// Changes made close together share one write.
     fn save(&mut self) {
+        if std::mem::replace(&mut self.save_soon, true) { return }
+        slint::Timer::single_shot(Duration::from_secs(10), || with(App::flush));
+    }
+
+    pub fn flush(&mut self) {
+        self.save_soon = false;
         if let Err(e) = self.store.save() { self.toast(&format!("Couldn't save settings: {e}")) }
     }
 
@@ -338,7 +382,7 @@ impl App {
     }
 
     fn open_form(&mut self, title: &str, note: &str, button: &str, danger: bool, fields: &[(&str, &str)], f: FormFn) {
-        let rows: Vec<FormField> = fields.iter().map(|(l, v)| FormField { label: (*l).into(), value: (*v).into(), secret: false, hint: "".into() }).collect();
+        let rows: Vec<FormField> = fields.iter().map(|(l, v)| FormField { label: (*l).into(), value: (*v).into(), secret: l.contains("password"), hint: "".into() }).collect();
         self.form = Some(f);
         self.ui.set_form_title(title.into());
         self.ui.set_form_note(note.into());
@@ -732,8 +776,28 @@ impl App {
         self.ui.set_emojis(ModelRc::new(VecModel::from(out)));
     }
 
+    /// Shows where a link really goes before leaving the app, unless the site is trusted.
     fn link(&mut self, url: &str) {
-        if url.starts_with("https://") || url.starts_with("http://") { platform::open_url(url) }
+        let Some(c) = safety::link(url) else { return self.toast("That isn't a web link") };
+        if c.warnings.is_empty() && self.store.data.trusted_sites.contains(&c.host) { return platform::open_url(url) }
+        let u = url.to_string();
+        if !c.warnings.is_empty() {
+            let note = format!("{}\n\n{}", c.host, c.warnings.join(" "));
+            return self.open_form("Be careful with this link", &note, "Open anyway", true, &[], Box::new(move |_, _| platform::open_url(&u)));
+        }
+        let (u2, h) = (u.clone(), c.host.clone());
+        self.open_menu(&format!("This goes to {}", c.host), vec![
+            ("Open it", false, Box::new(move |_| platform::open_url(&u))),
+            ("Open, and stop asking for this site", false, Box::new(move |x| { x.store.data.trusted_sites.push(h); x.save(); platform::open_url(&u2) })),
+        ]);
+    }
+
+    /// Files sit on the network's own server, so the name matters more than the address.
+    fn file(&mut self, url: &str, name: &str) {
+        match safety::file_warning(name) {
+            Some(w) => { let u = url.to_string(); self.open_form(&format!("Be careful with {name}"), w, "Download anyway", true, &[], Box::new(move |_, _| platform::open_url(&u))) }
+            None => platform::open_url(url),
+        }
     }
 
     fn results(&mut self, title: String, acc: u32, r: rl_core::Result<rl_core::Page>) {
@@ -980,6 +1044,7 @@ impl App {
         let serial = self.serial;
         let _rt = rt().enter();
         let (v, mut rx) = Voice::join(g.url, g.token, g.e2ee_key, o);
+        v.show_video(self.video_on);
         call.voice = Some(v);
         platform::call_started(&g.channel);
         rt().spawn(async move {
@@ -1092,6 +1157,7 @@ impl App {
                 self.ui.set_add_note("".into());
                 self.add_account(Account { net, origin: self.host.clone(), token, name: net.label().into() });
                 self.save_accounts();
+                if !self.vault.keeps() { self.toast("This computer has no protected key storage, so you'd have to sign in again next time. Set an app password in Settings to stay signed in.") }
                 self.settings_ui();
                 self.ui.set_page("chat".into());
                 self.ui.set_chat_open(false);
@@ -1212,6 +1278,7 @@ impl App {
             "dm" => if let Some((x, u)) = self.split(a) { self.dm(x, u) },
             "profile" => self.profile(a),
             "link" => self.link(a),
+            "file" => self.file(a, b),
             "react" => self.react(a, b),
             "vote" => {
                 let (Some((acc, ch)), Ok(n)) = (self.channel.clone(), b.parse::<i64>()) else { return };
@@ -1402,12 +1469,35 @@ impl App {
                 else if self.ui.get_menu_open() { self.ui.set_menu_open(false) }
                 else if self.ui.get_form_open() { self.ui.set_form_open(false) }
                 else if self.call.as_ref().is_some_and(|c| c.big.is_some()) && self.ui.get_page() == "call" { self.act("unwatch", "", "") }
+                else if self.ui.get_page() == "lock" { if a == "leave" { platform::background() } }
                 else if self.ui.get_page() == "console" { if self.api_open.is_some() { self.act("api-close", "", "") } else { self.act("back-settings", "", "") } }
                 else if self.list.is_some() { self.act("close-list", "", "") }
                 else if self.ui.get_page() != "chat" && !self.accs.is_empty() { self.act("back", "", "") }
                 else if self.ui.get_chat_open() && self.ui.get_page() == "chat" { self.ui.set_chat_open(false) }
                 else if a == "leave" { platform::background() }
             }
+            "unlock" => { self.ui.set_lock_note("".into()); self.unlock(Some(a)); self.settings_ui(); self.render() }
+            "lock-reset" => self.open_form("Forget everything?", "Without the password your saved sign-ins can't be opened. This removes them, and you sign in again.", "Remove them", true, &[], Box::new(|x, _| { x.vault.erase(&platform::Keys); x.ui.set_page("add".into()); x.settings_ui() })),
+            "app-password" => {
+                let set = |x: &mut App, p: Option<String>| {
+                    let list: Vec<Account> = x.accs.iter().map(|a| a.cfg.clone()).collect();
+                    match x.vault.set_password(&platform::Keys, p.as_deref(), &list) {
+                        Ok(()) => x.toast(if p.is_some() { "App password set. You'll need it each time the app starts." } else { "App password removed" }),
+                        Err(vault::Error::Other(m)) => x.toast(&m),
+                        Err(_) => {}
+                    }
+                    x.settings_ui()
+                };
+                if self.vault.has_password() {
+                    return self.open_form("Remove the app password?", "Your sign-ins stay encrypted with this device's own key storage, where it has one.", "Remove", true, &[], Box::new(move |x, _| set(x, None)));
+                }
+                self.open_form("Set an app password", "Even someone with a copy of your files can't open your sign-ins without it. If you forget it, you sign in again.", "Set", false, &[("New password", ""), ("New password again", "")], Box::new(move |x, f| {
+                    if f[0] != f[1] { return x.toast("The two didn't match") }
+                    if f[0].chars().count() < 8 { return x.toast("Use at least 8 characters") }
+                    set(x, Some(f[0].clone()))
+                }))
+            }
+            "page" => self.check_video(),
             "toast-close" => self.ui.set_toast("".into()),
             _ => log::warn!("no action called {verb}"),
         }
@@ -1415,9 +1505,22 @@ impl App {
 
     /// The window is in front again: what's on screen now counts as read.
     pub fn came_back(&mut self) {
+        self.check_video();
         self.apply_theme(false);
         self.render();
         self.mark_read()
+    }
+
+    /// Video nobody can see isn't downloaded or decoded. Sound carries on.
+    pub fn check_video(&mut self) {
+        let on = self.ui.get_page() == "call" && platform::visible();
+        if std::mem::replace(&mut self.video_on, on) == on { return }
+        if let Some(v) = self.call.as_ref().and_then(|c| c.voice.as_ref()) { v.show_video(on) }
+    }
+
+    pub fn went_away(&mut self) {
+        self.check_video();
+        self.flush()
     }
 
     fn set_presence(&mut self, acc: u32, p: Presence) {

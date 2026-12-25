@@ -197,6 +197,9 @@ export component App inherits Window {
     in property <string> set-mic;
     in property <string> set-speaker;
     in property <string> version;
+    in property <bool> set-password;
+    in property <string> safe-note;
+    in property <string> lock-note;
 
     in property <string> api-title;
     in property <string> api-method;
@@ -217,11 +220,11 @@ export component App inherits Window {
     property <bool> roomy: root.width >= 1040px;
     property <length> top-gap: root.safe-area-insets.top;
     property <length> bottom-gap: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
-    property <bool> show-nav: wide || !chat-open;
+    property <bool> show-nav: (wide || !chat-open) && page != "lock";
 
     forward-focus: keys;
     // A field that disappears takes the focus with it, and Back would then go nowhere.
-    changed page => { keys.focus(); }
+    changed page => { keys.focus(); root.act("page", "", ""); }
     changed chat-open => { keys.focus(); }
     changed add-step => { keys.focus(); }
     changed menu-open => { if !root.menu-open { keys.focus(); } }
@@ -313,8 +316,8 @@ export component App inherits Window {
 
         // ---------------------------------------------------- main area
         Rectangle {
-            x: root.wide ? 310px : 0px; width: parent.width - self.x; height: 100%;
-            visible: root.wide || root.chat-open;
+            x: root.wide && root.page != "lock" ? 310px : 0px; width: parent.width - self.x; height: 100%;
+            visible: root.wide || root.chat-open || root.page == "lock";
             background: Theme.chat;
 
             chat := HorizontalLayout {
@@ -351,6 +354,7 @@ export component App inherits Window {
                         menu(m) => { root.message-menu(m); }
                         profile(u) => { root.act("profile", u, ""); }
                         link(l) => { root.act("link", l, ""); }
+                        file(u, n) => { root.act("file", u, n); }
                         react(m, k) => { root.act("react", m, k); }
                         vote(m, a) => { root.act("vote", m, a); }
                         thread(t) => { root.act("channel", t, ""); }
@@ -478,6 +482,16 @@ export component App inherits Window {
                 }
             }
 
+            if root.page == "lock": HorizontalLayout { alignment: center; VerticalLayout {
+                width: min(root.width - 40px, 360px); alignment: center; spacing: 14px;
+                HorizontalLayout { alignment: center; Image { source: @image-url("icons/app.svg"); width: 72px; height: 72px; } }
+                Text { text: "Rusty Lobby is locked"; color: Theme.text; font-size: 22px; font-weight: 800; horizontal-alignment: center; }
+                lp := Field { label: "App password"; secret: true; accepted => { root.act("unlock", self.value, ""); self.value = ""; } }
+                Btn { text: "Unlock"; primary: true; clicked => { root.act("unlock", lp.value, ""); lp.value = ""; } }
+                if root.lock-note != "": Text { text: root.lock-note; color: Theme.danger; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+                Btn { text: "I forgot it"; clicked => { root.act("lock-reset", "", ""); } }
+            } }
+
             if root.page == "settings": VerticalLayout {
                 Header { title: "Settings"; back => { root.act("back", "", ""); } }
                 ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; HorizontalLayout { alignment: center; sv := VerticalLayout {
@@ -489,6 +503,11 @@ export component App inherits Window {
                         Btn { text: "Sign out"; clicked => { root.act("sign-out", a.id, ""); } }
                     } }
                     Btn { text: "Add an account"; primary: true; clicked => { root.act("add-reset", "", ""); root.page = "add"; } }
+
+                    Rectangle { height: 8px; }
+                    Section { text: "Security"; }
+                    Text { text: root.safe-note; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+                    Btn { text: root.set-password ? "Remove the app password" : "Set an app password"; clicked => { root.act("app-password", "", ""); } }
 
                     Rectangle { height: 8px; }
                     Section { text: "Theme"; }
@@ -544,6 +563,7 @@ export component App inherits Window {
                 if root.api-path == "": VerticalLayout {
                     vertical-stretch: 1; padding: 12px; padding-top: 0px; spacing: 8px;
                     HorizontalLayout { spacing: 8px; Btn { text: "Fluxer"; primary: root.api-net == 0; horizontal-stretch: 1; clicked => { root.act("api-net", "0", ""); } } Btn { text: "Stoat"; primary: root.api-net == 1; horizontal-stretch: 1; clicked => { root.act("api-net", "1", ""); } } }
+                    Text { text: "If someone asked you to open this page and send something, it's a scam. It can hand over your account."; color: Theme.warn; font-size: Theme.small; wrap: word-wrap; }
                     Field { hint: "Search " + root.api-count + " requests"; edited(t) => { root.act("api-search", t, ""); } }
                     ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; VerticalLayout { alignment: start; spacing: 2px;
                         for a in root.apis: Rectangle { height: 50px; border-radius: 8px; background: at.has-hover ? Theme.hover : transparent;

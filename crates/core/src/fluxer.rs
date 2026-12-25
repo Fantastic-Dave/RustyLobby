@@ -35,6 +35,7 @@ pub async fn discover(http: &reqwest::Client, origin: Option<&str>) -> Result<In
                 let e = &v["endpoints"];
                 let g = |k: &str| e[k].as_str().unwrap_or_default().trim_end_matches('/').to_string();
                 let api = if e["api_public"].is_string() { g("api_public") } else { g("api") };
+                for u in [&api, &g("gateway"), &g("media")] { crate::safety::endpoint(u, &o)? }
                 return Ok(Instance { api: format!("{api}/v1"), gateway: g("gateway"), media: g("media"), web: g("webapp") });
             }
             Ok(_) => last = ApiError::local("That address isn't a Fluxer instance"),
@@ -264,7 +265,8 @@ impl Parse {
             title: s(&e["title"]),
             url: os(&e["url"]),
             text: text.trim().to_string(),
-            image: if video_only { None } else { os(&m["proxy_url"]).or_else(|| os(&m["url"])) },
+            // Only through Fluxer's proxy. Fetching the original would show its owner our address.
+            image: if video_only { None } else { os(&m["proxy_url"]) },
             width: m["width"].as_u64().unwrap_or(0) as u32,
             height: m["height"].as_u64().unwrap_or(0) as u32,
             colour: colour(&e["color"]),
@@ -299,7 +301,7 @@ impl Parse {
         let mut attachments: Vec<Attachment> = arr(&v["attachments"]).iter().map(|a| {
             let ct = s(&a["content_type"]);
             let kind = if ct.starts_with("image/") { MediaKind::Image } else if ct.starts_with("video/") { MediaKind::Video } else if ct.starts_with("audio/") { MediaKind::Audio } else { MediaKind::File };
-            Attachment { name: s(&a["filename"]), preview: if kind == MediaKind::Image { os(&a["proxy_url"]).or_else(|| os(&a["url"])) } else { None }, url: s(&a["url"]), kind, size: a["size"].as_u64().unwrap_or(0), width: a["width"].as_u64().unwrap_or(0) as u32, height: a["height"].as_u64().unwrap_or(0) as u32 }
+            Attachment { name: crate::safety::plain(&s(&a["filename"])), preview: if kind == MediaKind::Image { os(&a["proxy_url"]).or_else(|| os(&a["url"])) } else { None }, url: s(&a["url"]), kind, size: a["size"].as_u64().unwrap_or(0), width: a["width"].as_u64().unwrap_or(0) as u32, height: a["height"].as_u64().unwrap_or(0) as u32 }
         }).collect();
         for st in arr(&v["stickers"]) {
             let url = format!("{}/stickers/{}.webp?size=320", self.media, s(&st["id"]));

@@ -1,10 +1,10 @@
-//! What is kept between runs. Tokens sit in the app's private folder, readable only by this user.
+//! Preferences kept between runs. Sign-ins are not here: see [`crate::vault`].
 
 use crate::{model::Net, theme::Season};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::{Path, PathBuf}};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Account {
     pub net: Net,
     /// Empty for the public service.
@@ -15,10 +15,21 @@ pub struct Account {
     pub name: String,
 }
 
+/// Leaves the token out, so it can't end up in a log.
+impl std::fmt::Debug for Account {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} {} {}", self.net, self.origin, self.name)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    /// Only read, to move sign-ins from version 0.1's first builds into the vault.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<Account>,
+    /// Sites whose links open without asking.
+    pub trusted_sites: Vec<String>,
     pub theme: String,
     /// Seasonal looks switch themselves on and off by date unless this is off.
     pub seasonal: bool,
@@ -41,43 +52,56 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { accounts: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, font_scale: 1.0, noise_suppression: true, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), share_fps: 30, share_height: 1080, share_audio: true }
+        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, font_scale: 1.0, noise_suppression: true, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), share_fps: 30, share_height: 1080, share_audio: true }
     }
 }
 
 pub struct Store {
     path: PathBuf,
+    /// What the file holds now, so saving the same thing again never touches the drive.
+    written: Vec<u8>,
     pub data: Settings,
 }
 
 impl Store {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("settings.json");
-        let data = match fs::read(&path) {
-            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
+        let written = fs::read(&path).unwrap_or_default();
+        let data = match written.as_slice() {
+            [] => Settings::default(),
+            b => serde_json::from_slice(b).unwrap_or_else(|e| {
                 // Keep the unreadable file: it may hold sign-ins worth rescuing.
                 log::error!("settings unreadable: {e}");
                 let _ = fs::rename(&path, dir.join("settings.broken.json"));
                 Settings::default()
             }),
-            Err(_) => Settings::default(),
         };
-        Store { path, data }
+        Store { path, written, data }
     }
 
-    pub fn save(&self) -> io::Result<()> {
-        use io::Write;
-        fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")))?;
-        let tmp = self.path.with_extension("tmp");
-        let mut o = fs::OpenOptions::new();
-        o.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        let mut f = o.open(&tmp)?;
-        f.write_all(&serde_json::to_vec_pretty(&self.data)?)?;
-        f.sync_all()?;
-        fs::rename(tmp, &self.path)
+    /// Writes only when something changed. `true` when it did.
+    pub fn save(&mut self) -> io::Result<bool> {
+        let new = serde_json::to_vec(&self.data)?;
+        if new == self.written { return Ok(false) }
+        write_private(&self.path, &new)?;
+        self.written = new;
+        Ok(true)
     }
+}
+
+/// Whole-file replace, readable only by this user. One write and one flush.
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+    use io::Write;
+    fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
+    let tmp = path.with_extension("tmp");
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(&tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    fs::rename(tmp, path)
 }
 
 #[cfg(test)]
@@ -90,7 +114,9 @@ mod tests {
         assert!(s.data.seasonal);
         s.data.seasonal = false;
         s.data.accounts.push(Account { net: Net::Stoat, origin: String::new(), token: "t".into(), name: "dave".into() });
-        s.save().unwrap();
+        assert!(s.save().unwrap());
+        assert!(!s.save().unwrap(), "an unchanged save must not write");
+        assert!(!Store::open(&dir).save().unwrap());
         assert_eq!(Store::open(&dir).data, s.data);
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(dir.join("settings.json")).unwrap().permissions()) & 0o777, 0o600);

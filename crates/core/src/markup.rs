@@ -33,6 +33,7 @@ pub fn escape(s: &str, out: &mut String) {
         match c {
             // Slint marks its own substitutions with a private-use character.
             '\u{e000}'..='\u{f8ff}' => {}
+            c if crate::safety::sneaky(c) => {}
             c if c.is_ascii_punctuation() => { out.push('\\'); out.push(c) }
             '\n' => out.push_str("  \n"),
             c if c.is_control() => {}

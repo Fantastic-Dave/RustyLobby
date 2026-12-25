@@ -86,7 +86,7 @@ extern "system" fn Java_app_rustylobby_MainActivity_nativeInit(env: JNIEnv, act:
 #[no_mangle]
 extern "system" fn Java_app_rustylobby_MainActivity_nativeVisible(_: JNIEnv, _: JClass, on: jboolean) {
     VISIBLE.store(on != 0, Ordering::Relaxed);
-    if on != 0 { app::post(|a| a.came_back()) }
+    app::post(move |a| if on != 0 { a.came_back() } else { a.went_away() });
 }
 
 #[no_mangle]
@@ -133,4 +133,23 @@ extern "system" fn Java_app_rustylobby_CallService_nativeShareEnded(_: JNIEnv, _
 #[no_mangle]
 extern "system" fn Java_app_rustylobby_CallService_nativeHangUp(_: JNIEnv, _: JClass) {
     app::post(|a| a.end_call());
+}
+
+/// Android's Keystore: the key that opens the vault is made in secure hardware and can't leave it.
+pub struct Keys;
+
+fn keystore(name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Err("Android's key storage didn't answer".to_string());
+    call(|e, a| {
+        let arg = e.byte_array_from_slice(data)?;
+        let r = e.call_method(a, name, "([B)[B", &[JValue::Object(&arg)])?.l()?;
+        if !r.is_null() { out = Ok(e.convert_byte_array(JByteArray::from(r))?) }
+        Ok(())
+    });
+    out
+}
+
+impl rl_core::vault::KeyStore for Keys {
+    fn seal(&self, key: &[u8]) -> Result<Vec<u8>, String> { keystore("seal", key) }
+    fn open(&self, sealed: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, String> { keystore("unseal", sealed).map(Into::into) }
 }

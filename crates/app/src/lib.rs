@@ -14,3 +14,5 @@ use android as platform;
 mod desktop;
 #[cfg(not(target_os = "android"))]
 use desktop as platform;
+#[cfg(not(target_os = "android"))]
+pub use desktop::harden;

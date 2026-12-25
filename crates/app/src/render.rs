@@ -84,6 +84,11 @@ impl App {
         self.render_call();
     }
 
+    /// The network's name, or the account's when that network has several.
+    fn label(&self, a: &Acc) -> String {
+        if self.accs.iter().filter(|x| x.cfg.net == a.cfg.net).count() > 1 { format!("{} {}", a.cfg.net.label(), a.cfg.name) } else { a.cfg.net.label().into() }
+    }
+
     fn pic(&mut self, url: Option<&str>, max: u32) -> (Image, bool) {
         match url.and_then(|u| self.pics.get(u, max)) { Some(p) => (p, true), None => (Image::default(), false) }
     }
@@ -112,10 +117,10 @@ impl App {
 
         let who = self.server.as_ref().map(|s| s.0).or(self.channel.as_ref().map(|c| c.0)).and_then(|i| self.acc(i)).or(self.accs.first());
         if let Some(a) = who {
-            let (me, p, net) = (a.state.me.clone(), a.presence, a.cfg.net);
+            let (me, p, net) = (a.state.me.clone(), a.presence, self.label(a));
             let name = a.state.users.get(&me).map(|u| u.name().to_string()).unwrap_or_else(|| a.cfg.name.clone());
             let av = a.state.avatar(None, &me);
-            let status = if a.note.is_empty() { a.state.users.get(&me).map(|u| u.status_text.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| net.label().into()) } else { a.note.clone() };
+            let status = if a.note.is_empty() { a.state.users.get(&me).map(|u| u.status_text.clone()).filter(|s| !s.is_empty()).unwrap_or(net) } else { a.note.clone() };
             let (pic, has) = self.pic(av.as_deref(), 128);
             self.ui.set_me_initials(initials(&name).into());
             self.ui.set_me_name(name.into());
@@ -185,7 +190,7 @@ impl App {
                 let other = (c.kind == ChannelKind::Dm).then(|| c.recipients.iter().find(|r| **r != a.state.me)).flatten();
                 let u = other.and_then(|o| a.state.users.get(o));
                 let mut note = match (c.kind, u) { (ChannelKind::Group, _) => format!("{} people", c.recipients.len()), (_, Some(u)) => u.status_text.clone(), _ => String::new() };
-                if many { note = if note.is_empty() { a.cfg.net.label().into() } else { format!("{} · {note}", a.cfg.net.label()) } }
+                if many { let l = self.label(a); note = if note.is_empty() { l } else { format!("{l} · {note}") } }
                 let r = self.row(a, c);
                 let item = ChannelItem { note: note.into(), initials: initials(&r.name).into(), presence: u.map_or(-1, |u| presence(u.presence)), live: !a.state.voice_in(&c.id).is_empty(), ..r };
                 let last = c.last_message.as_deref().unwrap_or(&c.id);
@@ -291,7 +296,7 @@ impl App {
 
         // Cached rows are reused whole, so unchanged messages cost nothing to repaint.
         let mut h = DefaultHasher::new();
-        (format!("{m:?}"), &author, colour, state, head, &day, fresh, &reply, open, load, (room as u32) / 40).hash(&mut h);
+        (m, &author, colour, state, head, &day, fresh, &reply, open, load, (room as u32) / 40).hash(&mut h);
         let urls = m.attachments.iter().filter_map(|a| a.preview.as_ref()).chain(m.embeds.iter().filter_map(|e| e.image.as_ref())).chain(m.reactions.iter().filter_map(|r| r.image.as_ref())).chain(avatar.as_ref());
         for u in urls { self.pics.ready(u).hash(&mut h) }
         let big: Vec<String> = markup::only_emoji(&m.content);
@@ -367,7 +372,7 @@ impl App {
             for (title, want) in [("Requests for you", Relation::Incoming), ("Friends", Relation::Friend), ("Sent requests", Relation::Outgoing), ("Blocked", Relation::Blocked)] {
                 let mut l: Vec<(PersonItem, Option<String>)> = self.accs.iter().flat_map(|a| a.state.users.values().filter(|u| u.relation == want).map(|u| {
                     let mut note = if u.status_text.is_empty() { u.tag() } else { u.status_text.clone() };
-                    if many { note = format!("{} · {note}", a.cfg.net.label()) }
+                    if many { note = format!("{} · {note}", self.label(a)) }
                     let (y, n) = match want { Relation::Incoming => ("Accept", "Decline"), Relation::Outgoing => ("", "Cancel"), Relation::Blocked => ("", "Unblock"), _ => ("", "") };
                     (PersonItem { id: key(a.id, &u.id).into(), name: u.name().into(), initials: initials(u.name()).into(), presence: if want == Relation::Friend { presence(u.presence) } else { -1 }, note: note.into(), action: y.into(), action2: n.into(), ..Default::default() }, u.avatar.clone())
                 }).collect::<Vec<_>>()).collect();
@@ -455,6 +460,14 @@ impl App {
         ui.set_set_effects(s.seasonal_effects);
         ui.set_set_season(s.season_preview.map_or("Follow the calendar", |x| x.name()).into());
         ui.set_season_now(s.season_preview.unwrap_or_else(|| theme::season_for(chrono::Local::now().date_naive())).name().into());
+        ui.set_set_password(self.vault.has_password());
+        ui.set_safe_note(match (self.vault.uses_system(), self.vault.has_password(), self.vault.keeps()) {
+            (true, true, _) => "Your sign-ins are encrypted. Opening them takes both this device and your app password.",
+            (true, false, _) => "Your sign-ins are encrypted with a key kept in this device's protected storage. An app password adds protection against malware that copies files.",
+            (false, true, _) => "Your sign-ins are encrypted with your app password.",
+            (_, _, false) => "This device has no protected key storage, so sign-ins last until you close the app. Set an app password to keep them.",
+            _ => "",
+        }.into());
         ui.set_set_images(s.load_images);
         ui.set_set_notify(s.notifications);
         ui.set_set_noise(s.noise_suppression);

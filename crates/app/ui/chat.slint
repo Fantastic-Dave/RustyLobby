@@ -22,6 +22,7 @@ component Bubble inherits Rectangle {
     callback menu;
     callback profile;
     callback link(string);
+    callback file(string, string);
     callback react(string);
     callback vote(int);
     callback thread;
@@ -104,7 +105,7 @@ component Bubble inherits Rectangle {
                         VerticalLayout { alignment: center; Icon { source: @image-url("icons/file.svg"); } }
                         VerticalLayout { alignment: center; Text { text: f.name; color: Theme.link; font-size: Theme.body; overflow: elide; } Text { text: f.note; color: Theme.muted; font-size: Theme.small; } }
                     }
-                    TouchArea { mouse-cursor: pointer; clicked => { root.link(f.url); } }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.file(f.url, f.name); } }
                 }
                 for e in m.embeds: Rectangle {
                     x: 0; width: min(root.span - 80px, 440px); border-radius: 6px; background: Theme.card; clip: true;
@@ -179,6 +180,7 @@ export component MessageList inherits Rectangle {
     callback menu(MsgItem);
     callback profile(string);
     callback link(string);
+    callback file(string, string);
     callback react(string, string);
     callback vote(string, int);
     callback thread(string);
@@ -213,6 +215,7 @@ export component MessageList inherits Rectangle {
                 menu => { root.menu(m); }
                 profile => { root.profile(m.author-id); }
                 link(l) => { root.link(l); }
+                file(u, n) => { root.file(u, n); }
                 react(k) => { root.react(m.id, k); }
                 vote(a) => { root.vote(m.id, a); }
                 thread => { root.thread(m.thread); }
