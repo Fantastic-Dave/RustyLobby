@@ -27,7 +27,24 @@ An independent project, not made or endorsed by Fluxer or Stoat.
 
 ## Your data
 
-Sign-ins are stored in the app's private folder, readable only by your user, and are not otherwise encrypted. On Linux that is `~/.config/rusty-lobby`, on Windows `%APPDATA%\rusty-lobby`. The app talks only to the servers you sign in to and their voice and picture servers. There is no telemetry.
+The app talks only to the servers you sign in to and their voice and picture servers. There is no telemetry.
+
+Files are in `~/.config/rusty-lobby` on Linux and `%APPDATA%\rusty-lobby` on Windows, readable only by your user:
+
+- `settings.json`: your choices. No sign-ins.
+- `vault.json`: your sign-ins, encrypted with XChaCha20-Poly1305.
+
+Messages, pictures and logs are kept in memory and never written to disk. The two files are written only when something in them changes, and quick changes are combined into one write.
+
+## Security
+
+- The vault key is kept by the system: Android Keystore, Windows Credential Manager, or the Secret Service (GNOME Keyring, KWallet) on Linux. If there is none, sign-ins last until you close the app unless you set an app password.
+- An optional app password (Settings, Security) encrypts the vault with a key made from it by Argon2id. Without the password, a copy of your files is useless.
+- On Windows, any program running as you can ask Credential Manager for the key, so set an app password if account stealers worry you.
+- Links that hide their real address, imitate a known site or use look-alike letters are flagged before they open. So are files that can run code.
+- Hidden and text-reversing characters are removed from names and file names.
+- Sign-ins are only sent over HTTPS, and never follow a redirect to another site.
+- No client can protect you from malware that is already running as you while the app is unlocked. If you think that has happened, sign out everywhere from a clean device and change your password.
 
 ## Building
 

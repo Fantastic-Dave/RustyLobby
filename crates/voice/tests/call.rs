@@ -5,8 +5,8 @@ use rl_voice::{Event, Feed, Options, Source, SourceKind, Voice};
 use std::time::Duration;
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
 
-fn token(identity: &str) -> String {
-    AccessToken::with_api_key("devkey", "secret").with_identity(identity).with_grants(VideoGrants { room_join: true, room: "lobby".into(), ..Default::default() }).to_jwt().unwrap()
+fn token(room: &str, identity: &str) -> String {
+    AccessToken::with_api_key("devkey", "secret").with_identity(identity).with_grants(VideoGrants { room_join: true, room: room.into(), ..Default::default() }).to_jwt().unwrap()
 }
 
 async fn until<T>(rx: &mut UnboundedReceiver<Event>, what: &str, mut f: impl FnMut(Event) -> Option<T>) -> T {
@@ -24,10 +24,12 @@ async fn until<T>(rx: &mut UnboundedReceiver<Event>, what: &str, mut f: impl FnM
 async fn share_and_watch(key: Option<String>) {
     let _ = env_logger::try_init();
     let url = "ws://127.0.0.1:7880".to_string();
+    // A room each: two tests in one room would throw each other's people out.
+    let room = if key.is_some() { "locked" } else { "open" };
     let o = Options { devices: false, share_height: 720, ..Default::default() };
     // One Fluxer-style identity, one Stoat-style.
-    let (a, mut ra) = Voice::join(url.clone(), token("user_111_conn"), key.clone(), o.clone());
-    let (b, mut rb) = Voice::join(url, token("01STOATUSER"), key, o);
+    let (a, mut ra) = Voice::join(url.clone(), token(room, "user_111_conn"), key.clone(), o.clone());
+    let (b, mut rb) = Voice::join(url, token(room, "01STOATUSER"), key, o);
     until(&mut ra, "a", |e| matches!(e, Event::Connected { .. }).then_some(())).await;
     until(&mut rb, "b", |e| matches!(e, Event::Connected { .. }).then_some(())).await;
 
