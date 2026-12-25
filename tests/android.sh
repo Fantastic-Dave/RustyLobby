@@ -7,11 +7,15 @@ app=app.rustylobby
 bin=$ANDROID_HOME/cmdline-tools/latest/bin
 adb() { "$ANDROID_HOME/platform-tools/adb" "$@"; }
 sudo chmod 666 /dev/kvm
+# The two tools below disagree on the default place for virtual phones.
+export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p "$ANDROID_AVD_HOME"
 yes 2>/dev/null | "$bin/sdkmanager" "$image" emulator platform-tools > /dev/null || true
 echo no | "$bin/avdmanager" create avd -n phone -k "$image" -d pixel_6 --force
 "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
+emulator=$!
 python3 tests/mock/mock.py > /tmp/mock.log 2>&1 &
-for _ in $(seq 150); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
+for _ in $(seq 150); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; kill -0 $emulator 2>/dev/null || break; sleep 2; done
+kill -0 $emulator 2>/dev/null || { echo "the emulator closed:"; tail -30 /tmp/emulator.log; exit 1; }
 sleep 15
 adb root; sleep 3; adb wait-for-device
 adb reverse tcp:9100 tcp:9100; adb reverse tcp:9200 tcp:9200
