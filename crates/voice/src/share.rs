@@ -1,0 +1,290 @@
+//! Sending a screen. Desktop frames come from WebRTC's capturer; Android pushes them in from
+//! MediaProjection through [`android`].
+
+use crate::Options;
+use livekit::{
+    options::{AudioEncoding, TrackPublishOptions, VideoCodec},
+    prelude::*,
+    webrtc::{
+        audio_source::{native::NativeAudioSource, AudioSourceOptions},
+        native::yuv_helper,
+        video_frame::{I420Buffer, VideoFrame, VideoRotation},
+        video_source::{native::NativeVideoSource, RtcVideoSource, VideoResolution},
+    },
+};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+use tokio::sync::watch;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceKind {
+    Screen,
+    Window,
+    /// The system shows its own picker (Wayland, Android).
+    System,
+    /// A moving pattern, for tests.
+    Pattern,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    pub kind: SourceKind,
+    pub id: u64,
+    pub title: String,
+}
+
+pub(crate) struct Sharing {
+    stop: Arc<AtomicBool>,
+    video: TrackSid,
+    audio: Option<TrackSid>,
+    done: watch::Receiver<bool>,
+}
+
+/// Takes frames in any size and hands them to the encoder at the chosen height and rate.
+#[derive(Clone)]
+struct VideoSink {
+    source: NativeVideoSource,
+    max_height: u32,
+}
+
+impl VideoSink {
+    /// `rgba`: byte order R,G,B,A when true, B,G,R,A when false.
+    fn push(&self, data: &[u8], stride: u32, w: u32, h: u32, rgba: bool) {
+        // Encoders need even sizes.
+        let (w, h) = (w & !1, h & !1);
+        if w == 0 || h == 0 || (data.len() as u64) < stride as u64 * (h as u64 - 1) + w as u64 * 4 { return }
+        let mut b = I420Buffer::new(w, h);
+        let (sy, su, sv) = b.strides();
+        {
+            let (y, u, v) = b.data_mut();
+            let f = if rgba { yuv_helper::abgr_to_i420 } else { yuv_helper::argb_to_i420 };
+            f(data, stride, y, sy, u, su, v, sv, w as i32, h as i32);
+        }
+        // The limit is on the short side, so an upright phone keeps its sharpness.
+        let short = w.min(h);
+        if short > self.max_height {
+            let k = |x: u32| ((x as u64 * self.max_height as u64 / short as u64) as u32 & !1).max(2);
+            b = b.scale(k(w) as i32, k(h) as i32);
+        }
+        self.source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, b));
+    }
+}
+
+impl Sharing {
+    pub async fn start(me: &LocalParticipant, what: Source, o: &Options) -> Result<Self, String> {
+        let source = NativeVideoSource::new(VideoResolution { width: o.share_height * 16 / 9, height: o.share_height }, true);
+        let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
+        let po = TrackPublishOptions { source: TrackSource::Screenshare, video_codec: VideoCodec::VP8, video_encoding: Some(crate::share_encoding(o.share_height, o.share_fps)), simulcast: false, ..Default::default() };
+        let video = me.publish_track(LocalTrack::Video(track), po).await.map_err(|e| format!("Couldn't share the screen: {e}"))?.sid();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (end, done) = watch::channel(false);
+        let sink = VideoSink { source, max_height: o.share_height };
+
+        let mut audio = None;
+        if o.share_audio && what.kind != SourceKind::Pattern && HAS_AUDIO {
+            let src = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 2, 200);
+            let t = LocalAudioTrack::create_audio_track("screen-audio", RtcAudioSource::Native(src.clone()));
+            let po = TrackPublishOptions { source: TrackSource::ScreenshareAudio, audio_encoding: Some(AudioEncoding { max_bitrate: 128_000 }), dtx: false, red: false, ..Default::default() };
+            match me.publish_track(LocalTrack::Audio(t), po).await {
+                Ok(p) => { audio = Some(p.sid()); capture_audio(src, stop.clone()) }
+                // A silent share beats none.
+                Err(e) => log::warn!("screen audio: {e}"),
+            }
+        }
+        if what.kind == SourceKind::Pattern { pattern(sink, o.share_fps, stop.clone(), end) } else { capture(sink, what, o.share_fps, stop.clone(), end) }
+        Ok(Sharing { stop, video, audio, done })
+    }
+
+    pub async fn stop(self, me: &LocalParticipant) {
+        self.stop.store(true, Ordering::Relaxed);
+        #[cfg(target_os = "android")]
+        android::clear();
+        let _ = me.unpublish_track(&self.video).await;
+        if let Some(a) = self.audio { let _ = me.unpublish_track(&a).await; }
+    }
+}
+
+/// Resolves when the capture stops by itself.
+pub(crate) async fn ended(s: &mut Option<Sharing>) {
+    match s {
+        // The sender going away also means the capture thread is gone.
+        Some(s) => { let _ = s.done.wait_for(|d| *d).await; }
+        None => std::future::pending().await,
+    }
+}
+
+fn pattern(sink: VideoSink, fps: u32, stop: Arc<AtomicBool>, end: watch::Sender<bool>) {
+    std::thread::spawn(move || {
+        let _end = end;
+        let (w, h) = (1280u32, 720u32);
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let mut n = 0u32;
+        while !stop.load(Ordering::Relaxed) {
+            for (i, p) in buf.chunks_exact_mut(4).enumerate() {
+                let x = i as u32 % w;
+                p.copy_from_slice(if (x + n * 8) % w < w / 2 { &[220, 40, 40, 255] } else { &[40, 40, 220, 255] });
+            }
+            sink.push(&buf, w * 4, w, h, true);
+            n += 1;
+            std::thread::sleep(std::time::Duration::from_millis(1000 / fps as u64));
+        }
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+mod desktop {
+    use super::*;
+    use livekit::webrtc::desktop_capturer::{CaptureError, DesktopCaptureSourceType as T, DesktopCapturer, DesktopCapturerOptions};
+    use std::time::{Duration, Instant};
+
+    fn capturer(t: T) -> Option<DesktopCapturer> {
+        let mut o = DesktopCapturerOptions::new(t);
+        o.set_include_cursor(true);
+        DesktopCapturer::new(o)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn wayland() -> bool {
+        std::env::var_os("WAYLAND_DISPLAY").is_some()
+    }
+
+    /// What can be shared, for the picker.
+    pub fn sources() -> Vec<Source> {
+        #[cfg(target_os = "linux")]
+        if wayland() {
+            return vec![Source { kind: SourceKind::System, id: 0, title: "Choose a screen or window…".into() }];
+        }
+        let mut out = vec![];
+        for (kind, t) in [(SourceKind::Screen, T::Screen), (SourceKind::Window, T::Window)] {
+            let Some(c) = capturer(t) else { continue };
+            for (i, s) in c.get_source_list().into_iter().enumerate() {
+                let title = s.title();
+                if kind == SourceKind::Window && title.trim().is_empty() { continue }
+                out.push(Source { kind, id: s.id(), title: if title.is_empty() { format!("Screen {}", i + 1) } else { title } });
+            }
+        }
+        out
+    }
+
+    pub fn capture(sink: VideoSink, what: Source, fps: u32, stop: Arc<AtomicBool>, end: watch::Sender<bool>) {
+        #[cfg(target_os = "linux")]
+        if what.kind == SourceKind::System {
+            static LOOP: std::sync::Once = std::sync::Once::new();
+            LOOP.call_once(|| { std::thread::spawn(|| glib::MainLoop::new(None, false).run()); });
+        }
+        std::thread::spawn(move || {
+            let t = match what.kind {
+                SourceKind::Window => T::Window,
+                #[cfg(target_os = "linux")]
+                SourceKind::System => T::Generic,
+                _ => T::Screen,
+            };
+            // Made on this thread: Windows ties capturers to the thread that created them.
+            let Some(mut c) = capturer(t) else { let _ = end.send(true); return };
+            let source = c.get_source_list().into_iter().find(|s| s.id() == what.id);
+            if source.is_none() && what.kind != SourceKind::System { let _ = end.send(true); return }
+            let lost = Arc::new(AtomicBool::new(false));
+            let l = lost.clone();
+            c.start_capture(source, move |r| match r {
+                Ok(f) => sink.push(f.data(), f.stride(), f.width() as u32, f.height() as u32, false),
+                Err(CaptureError::Permanent) => l.store(true, Ordering::Relaxed),
+                Err(_) => {}
+            });
+            let gap = Duration::from_micros(1_000_000 / fps.clamp(5, 60) as u64);
+            while !stop.load(Ordering::Relaxed) && !lost.load(Ordering::Relaxed) {
+                let t = Instant::now();
+                c.capture_frame();
+                std::thread::sleep(gap.saturating_sub(t.elapsed()));
+            }
+            let _ = end.send(true);
+        });
+    }
+}
+#[cfg(not(target_os = "android"))]
+use desktop::capture;
+#[cfg(not(target_os = "android"))]
+pub use desktop::sources;
+
+/// Linux has no way to leave the call itself out of the recording, so friends would hear themselves.
+const HAS_AUDIO: bool = cfg!(any(windows, target_os = "android"));
+
+#[cfg(not(any(windows, target_os = "android")))]
+fn capture_audio(_: NativeAudioSource, _: Arc<AtomicBool>) {}
+
+/// Everything the PC plays except this app, so the call isn't echoed back.
+#[cfg(windows)]
+fn capture_audio(out: NativeAudioSource, stop: Arc<AtomicBool>) {
+    use livekit::webrtc::audio_frame::AudioFrame;
+    let rt = tokio::runtime::Handle::current();
+    std::thread::spawn(move || {
+        let go = || -> Result<(), Box<dyn std::error::Error>> {
+            wasapi::initialize_mta().ok()?;
+            let fmt = wasapi::WaveFormat::new(16, 16, &wasapi::SampleType::Int, 48_000, 2, None);
+            let mut client = wasapi::AudioClient::new_application_loopback_client(std::process::id(), false)?;
+            client.initialize_client(&fmt, &wasapi::Direction::Capture, &wasapi::StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 })?;
+            let event = client.set_get_eventhandle()?;
+            let cap = client.get_audiocaptureclient()?;
+            let mut q = std::collections::VecDeque::<u8>::new();
+            client.start_stream()?;
+            while !stop.load(Ordering::Relaxed) {
+                // Silence sends no events, so a timeout is normal.
+                if event.wait_for_event(200).is_err() { continue }
+                cap.read_from_device_to_deque(&mut q)?;
+                while q.len() >= 1920 {
+                    let data: Vec<i16> = q.drain(..1920).collect::<Vec<u8>>().chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                    let _ = rt.block_on(out.capture_frame(&AudioFrame { data: data.into(), sample_rate: 48_000, num_channels: 2, samples_per_channel: 480 }));
+                }
+            }
+            client.stop_stream()?;
+            Ok(())
+        };
+        if let Err(e) = go() { log::warn!("screen audio: {e}") }
+    });
+}
+
+#[cfg(target_os = "android")]
+pub fn sources() -> Vec<Source> {
+    vec![Source { kind: SourceKind::System, id: 0, title: "Share this phone's screen".into() }]
+}
+
+#[cfg(target_os = "android")]
+fn capture(sink: VideoSink, _: Source, _: u32, _: Arc<AtomicBool>, end: watch::Sender<bool>) {
+    *android::VIDEO.lock().unwrap() = Some((sink, end));
+}
+
+#[cfg(target_os = "android")]
+fn capture_audio(out: NativeAudioSource, _: Arc<AtomicBool>) {
+    *android::AUDIO.lock().unwrap() = Some((out, tokio::runtime::Handle::current()));
+}
+
+/// Called from the Java capture service.
+#[cfg(target_os = "android")]
+pub mod android {
+    use super::*;
+    use livekit::webrtc::audio_frame::AudioFrame;
+    use std::sync::Mutex;
+
+    pub(super) static VIDEO: Mutex<Option<(VideoSink, watch::Sender<bool>)>> = Mutex::new(None);
+    pub(super) static AUDIO: Mutex<Option<(NativeAudioSource, tokio::runtime::Handle)>> = Mutex::new(None);
+
+    pub fn video(data: &[u8], stride: u32, w: u32, h: u32) {
+        if let Some((s, _)) = VIDEO.lock().unwrap().as_ref() { s.push(data, stride, w, h, true) }
+    }
+
+    /// 48 kHz stereo, 10 ms at a time.
+    pub fn audio(data: &[i16]) {
+        let Some((s, rt)) = AUDIO.lock().unwrap().clone() else { return };
+        for c in data.chunks_exact(960) {
+            let _ = rt.block_on(s.capture_frame(&AudioFrame { data: c.into(), sample_rate: 48_000, num_channels: 2, samples_per_channel: 480 }));
+        }
+    }
+
+    /// The person pressed Stop in the system's own controls.
+    pub fn ended() {
+        if let Some((_, end)) = VIDEO.lock().unwrap().as_ref() { let _ = end.send(true); }
+    }
+
+    pub(super) fn clear() {
+        VIDEO.lock().unwrap().take();
+        AUDIO.lock().unwrap().take();
+    }
+}

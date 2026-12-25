@@ -1,0 +1,628 @@
+fluxer	GET	/.well-known/fluxer	Instance	Get well known fluxer		
+fluxer	GET	/applications/@me	OAuth2	Get current user applications		
+fluxer	POST	/attachments/refresh-urls	Messages	Refresh attachment urls	attachment_urls*	
+fluxer	POST	/auth/admin-access/revoke	Auth	Revoke admin access		
+fluxer	POST	/auth/authorize-ip	Auth	Authorize ip address	token*	
+fluxer	POST	/auth/email-code/send	Auth	Send email code	ticket*,registration_url_code	
+fluxer	POST	/auth/email-code/verify	Auth	Verify email code	ticket*,code*,consent,registration_url_code,invite_code,username,global_name	
+fluxer	POST	/auth/email-revert	Auth	Revert email change	token*,password*	
+fluxer	POST	/auth/forgot	Auth	Forgot password	email*	
+fluxer	POST	/auth/handoff/complete	Auth	Complete handoff	code*,token,user_id*,return_method	
+fluxer	POST	/auth/handoff/initiate	Auth	Initiate handoff	return_uri	
+fluxer	DELETE	/auth/handoff/{code}	Auth	Cancel handoff	poll_secret*	
+fluxer	POST	/auth/handoff/{code}/deny	Auth	Deny handoff		
+fluxer	GET	/auth/handoff/{code}/info	Auth	Get handoff info		
+fluxer	GET	/auth/handoff/{code}/status	Auth	Get handoff status		
+fluxer	POST	/auth/handoff/{code}/status	Auth	Get handoff status with secret	poll_secret*,grant	
+fluxer	POST	/auth/identify	Auth	Identify account	email,login,device_proof,registration_url_code	
+fluxer	GET	/auth/ip-authorization/poll	Auth	Poll ip authorization		ticket
+fluxer	POST	/auth/ip-authorization/resend	Auth	Resend ip authorization	ticket*	
+fluxer	POST	/auth/login	Auth	Login user	email,login,password*,invite_code	
+fluxer	POST	/auth/login/mfa/totp	Auth	Login with totp	code*,ticket*	
+fluxer	POST	/auth/login/mfa/webauthn	Auth	Login with webauthn mfa	response*,challenge*,ticket*	
+fluxer	POST	/auth/login/mfa/webauthn/authentication-options	Auth	Get webauthn mfa options	ticket*	rp_id
+fluxer	POST	/auth/logout	Auth	Logout user		
+fluxer	POST	/auth/origin-handoff	Auth	Create origin handoff	nonce_hash*,payload*	
+fluxer	POST	/auth/origin-handoff/redeem	Auth	Redeem origin handoff	handoff_id*,nonce*	
+fluxer	POST	/auth/passkey-bridge	Auth	Start passkey bridge login	purpose*,runner*,ticket,nonce_hash*	
+fluxer	POST	/auth/passkey-bridge/{ceremony_id}/cancel	Auth	Cancel passkey bridge		
+fluxer	POST	/auth/passkey-bridge/{ceremony_id}/complete	Auth	Complete passkey bridge	response*	
+fluxer	POST	/auth/passkey-bridge/{ceremony_id}/options	Auth	Get passkey bridge options		
+fluxer	POST	/auth/passkey-bridge/{ceremony_id}/redeem	Auth	Redeem passkey bridge login	nonce*,completion_code*	
+fluxer	POST	/auth/recover	Auth	Recover account	login*,recovery_key*,password*	
+fluxer	POST	/auth/register	Auth	Register account	email,username,global_name,password,date_of_birth,consent,invite_code,registration_url_code,theme,setup_token	
+fluxer	POST	/auth/register/handoff	Auth	Create account handoff	global_name*,nonce_hash*,locale,registration_url_code	
+fluxer	GET	/auth/register/handoff/challenge	Auth	Get account handoff challenge		
+fluxer	POST	/auth/register/handoff/redeem	Auth	Redeem account handoff	handoff_code*,nonce*,consent,global_name	
+fluxer	POST	/auth/reset	Auth	Reset password	token*,password*	
+fluxer	GET	/auth/reset/{token}	Auth	Validate reset password token		
+fluxer	GET	/auth/sessions	Auth	List auth sessions		
+fluxer	POST	/auth/sessions/logout	Auth	Logout all sessions	session_id_hashes*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/auth/sign-in-link	Auth	Redeem sign in link	token*	
+fluxer	POST	/auth/sso/complete	Auth	Complete sso	code*,state*,client_binding	
+fluxer	POST	/auth/sso/start	Auth	Start sso	redirect_to,redirect_uri	
+fluxer	GET	/auth/sso/status	Auth	Get sso status		
+fluxer	GET	/auth/username-availability	Auth	Get username availability		username
+fluxer	POST	/auth/username-suggestions	Auth	Get username suggestions	global_name*	
+fluxer	POST	/auth/verify	Auth	Verify email	token*	
+fluxer	POST	/auth/verify/resend	Auth	Resend verification email		
+fluxer	POST	/auth/webauthn/authenticate	Auth	Authenticate with webauthn	response*,challenge*	
+fluxer	POST	/auth/webauthn/authentication-options	Auth	Get webauthn authentication options		rp_id
+fluxer	POST	/channels/messages/bulk	Channels/Messages	Bulk list channel messages	requests*	with_saved
+fluxer	GET	/channels/{channel_id}	Channels	Get channel		
+fluxer	PATCH	/channels/{channel_id}	Channels	Update channel	topic,url,parent_id,bitrate,user_limit,voice_connection_limit,permission_overwrites,rate_limit_per_user,nsfw,nsfw_override,content_warning_level,content_warning_text,icon,owner_id,nicks,rtc_region,rtc_p2p,moderators_see_anonymous_votes,name,type,archived,auto_archive_duration,locked,flags,applied_tags,invitable,default_auto_archive_duration,default_thread_rate_limit_per_user,available_tags,default_reaction_emoji,default_sort_order,default_tag_setting,default_forum_layout	
+fluxer	DELETE	/channels/{channel_id}	Channels	Delete channel	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	silent,delete_messages
+fluxer	POST	/channels/{channel_id}/attachments	Channels/Messages	Request presigned message attachment uploads	attachments*	
+fluxer	POST	/channels/{channel_id}/attachments/abort	Channels/Messages	Abort multipart message attachment uploads	uploads*	
+fluxer	POST	/channels/{channel_id}/attachments/complete	Channels/Messages	Complete multipart message attachment uploads	uploads*	
+fluxer	GET	/channels/{channel_id}/call	Channels	Get call eligibility		
+fluxer	PATCH	/channels/{channel_id}/call	Channels	Update call region	region,latitude,longitude	
+fluxer	POST	/channels/{channel_id}/call/end	Channels	End call		
+fluxer	POST	/channels/{channel_id}/call/ring	Channels	Ring call recipients	recipients,latitude,longitude	
+fluxer	POST	/channels/{channel_id}/call/stop-ringing	Channels	Stop ringing call recipients	recipients,latitude,longitude	
+fluxer	POST	/channels/{channel_id}/custom-call-sounds	Soundboard	Send custom call sound	animation_type,animation_id	
+fluxer	GET	/channels/{channel_id}/follower-stats	Channels	Get channel follower stats		
+fluxer	POST	/channels/{channel_id}/followers	Channels	Follow channel	webhook_channel_id*	
+fluxer	POST	/channels/{channel_id}/invites	Invites	Create channel invite	max_uses,max_age,unique,temporary	
+fluxer	GET	/channels/{channel_id}/invites	Invites	List channel invites		
+fluxer	GET	/channels/{channel_id}/messages	Channels/Messages	List messages		limit,before,after,around,with_saved
+fluxer	POST	/channels/{channel_id}/messages	Channels/Messages	Send message	content,embeds,poll,attachments,message_reference,allowed_mentions,flags,nonce,favorite_meme_id,favorite_item_id,sticker_ids,tts	
+fluxer	DELETE	/channels/{channel_id}/messages/ack	Channels/Messages	Clear channel read state		
+fluxer	POST	/channels/{channel_id}/messages/bulk-delete	Channels/Messages	Bulk delete messages	message_ids,messages	
+fluxer	POST	/channels/{channel_id}/messages/bulk-delete-mine	Channels/Messages	Bulk delete my messages in channel	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	GET	/channels/{channel_id}/messages/pins	Channels	List pinned messages		limit,before,with_saved
+fluxer	POST	/channels/{channel_id}/messages/purge	Channels/Messages	Purge personal notes messages		
+fluxer	GET	/channels/{channel_id}/messages/{message_id}	Channels/Messages	Get message		with_saved
+fluxer	PATCH	/channels/{channel_id}/messages/{message_id}	Channels/Messages	Edit message	content,embeds,allowed_mentions,flags,attachments,message_snapshots	
+fluxer	DELETE	/channels/{channel_id}/messages/{message_id}	Channels/Messages	Delete message		
+fluxer	POST	/channels/{channel_id}/messages/{message_id}/ack	Channels/Messages	Acknowledge message	mention_count,manual	
+fluxer	DELETE	/channels/{channel_id}/messages/{message_id}/attachments/{attachment_id}	Channels/Messages	Delete message attachment		
+fluxer	POST	/channels/{channel_id}/messages/{message_id}/crosspost	Channels/Messages	Crosspost message		
+fluxer	GET	/channels/{channel_id}/messages/{message_id}/crosspost-source	Channels/Messages	Get message crosspost source		
+fluxer	POST	/channels/{channel_id}/messages/{message_id}/memes	Saved Media	Create meme from message	name*,alt_text,tags,attachment_id,embed_index	
+fluxer	DELETE	/channels/{channel_id}/messages/{message_id}/reactions	Channels	Remove all reactions		
+fluxer	GET	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}	Channels	List reaction users		limit,after
+fluxer	DELETE	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}	Channels	Remove all reactions for emoji		
+fluxer	PUT	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me	Channels	Add reaction		session_id
+fluxer	DELETE	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me	Channels	Remove own reaction		session_id
+fluxer	GET	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/users	Channels	List reaction users v2		limit,after
+fluxer	DELETE	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/{target_id}	Channels	Remove reaction		session_id
+fluxer	POST	/channels/{channel_id}/messages/{message_id}/threads	Channels	Start thread from message	name*,auto_archive_duration,rate_limit_per_user	
+fluxer	PUT	/channels/{channel_id}/permissions/{overwrite_id}	Channels	Set channel permission overwrite	type*,allow,deny	
+fluxer	DELETE	/channels/{channel_id}/permissions/{overwrite_id}	Channels	Delete channel permission overwrite		
+fluxer	POST	/channels/{channel_id}/pins/ack	Channels	Acknowledge pins		
+fluxer	PUT	/channels/{channel_id}/pins/{message_id}	Channels	Pin message		
+fluxer	DELETE	/channels/{channel_id}/pins/{message_id}	Channels	Unpin message		
+fluxer	PUT	/channels/{channel_id}/polls/{message_id}/answers/@me	Channels/Messages	Set poll votes	answer_ids*	session_id
+fluxer	GET	/channels/{channel_id}/polls/{message_id}/answers/{answer_id}	Channels/Messages	List poll answer voters		limit,after
+fluxer	POST	/channels/{channel_id}/polls/{message_id}/expire	Channels/Messages	End poll		
+fluxer	POST	/channels/{channel_id}/post-data	Channels	Get channel post data	thread_ids*	with_saved
+fluxer	PUT	/channels/{channel_id}/recipients/{user_id}	Channels	Add group dm recipient		
+fluxer	DELETE	/channels/{channel_id}/recipients/{user_id}	Channels	Remove group dm recipient	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	silent,delete_messages
+fluxer	GET	/channels/{channel_id}/rtc-regions	Channels	List rtc regions		
+fluxer	POST	/channels/{channel_id}/send-soundboard-sound	Soundboard	Send soundboard sound	sound_id*,source_guild_id	
+fluxer	GET	/channels/{channel_id}/slowmode	Channels	Get channel slowmode state		
+fluxer	POST	/channels/{channel_id}/tags	Channels	Create forum tag	name*,moderated,emoji_id,emoji_name	
+fluxer	PUT	/channels/{channel_id}/tags/{tag_id}	Channels	Update forum tag	name*,moderated,emoji_id,emoji_name	
+fluxer	DELETE	/channels/{channel_id}/tags/{tag_id}	Channels	Delete forum tag		
+fluxer	GET	/channels/{channel_id}/thread-members	Channels	List thread members		with_member,after,limit
+fluxer	PUT	/channels/{channel_id}/thread-members/@me	Channels	Join thread		
+fluxer	DELETE	/channels/{channel_id}/thread-members/@me	Channels	Leave thread		
+fluxer	PATCH	/channels/{channel_id}/thread-members/@me/settings	Channels	Update thread member settings	flags,muted,mute_config	
+fluxer	GET	/channels/{channel_id}/thread-members/{user_id}	Channels	Get thread member		with_member
+fluxer	PUT	/channels/{channel_id}/thread-members/{user_id}	Channels	Add thread member		
+fluxer	DELETE	/channels/{channel_id}/thread-members/{user_id}	Channels	Remove thread member		
+fluxer	POST	/channels/{channel_id}/threads	Channels	Start thread	name,type,auto_archive_duration,rate_limit_per_user,invitable,applied_tags,message	
+fluxer	GET	/channels/{channel_id}/threads/archived/private	Channels	List private archived threads		before,limit
+fluxer	GET	/channels/{channel_id}/threads/archived/public	Channels	List public archived threads		before,limit
+fluxer	GET	/channels/{channel_id}/threads/search	Channels	Search threads		name,slop,tag,tag_setting,archived,sort_by,sort_order,limit,offset,max_id,min_id,with_saved
+fluxer	POST	/channels/{channel_id}/typing	Channels/Messages	Indicate typing		
+fluxer	GET	/channels/{channel_id}/users/@me/threads/archived/private	Channels	List joined private archived threads		before,limit
+fluxer	GET	/channels/{channel_id}/webhooks	Webhooks	List channel webhooks		
+fluxer	POST	/channels/{channel_id}/webhooks	Webhooks	Create webhook	name*,avatar	
+fluxer	GET	/discovery/categories	Discovery	List discovery categories		
+fluxer	GET	/discovery/guilds	Discovery	Search discovery guilds		query,category,language,tag,sort_by,limit,offset
+fluxer	GET	/discovery/guilds/{guild_id}/channels/{channel_id}	Discovery	Get discovery channel preview		
+fluxer	POST	/discovery/guilds/{guild_id}/join	Discovery	Join discovery guild		
+fluxer	POST	/discovery/guilds/{guild_id}/visit	Discovery	Visit discovery guild		
+fluxer	POST	/donations/cancel	Donations	Cancel donation with link	token*	
+fluxer	POST	/donations/checkout	Donations	Create donation checkout	email,amount_cents*,currency*,interval*	
+fluxer	GET	/donations/manage	Donations	Manage donation		token
+fluxer	POST	/donations/manage	Donations	Redeem donation magic link		token
+fluxer	POST	/donations/request-link	Donations	Request donation magic link	email*	
+fluxer	GET	/emojis/{emoji_id}/metadata	Emojis	Get emoji metadata		
+fluxer	GET	/emojis/{emoji_id}/source	Emojis	Get emoji source		
+fluxer	GET	/experiments	Experiments	Get experiments		
+fluxer	GET	/gateway/bot	Gateway	Get gateway bot		
+fluxer	GET	/gifs/featured	GIFs	Get featured gifs		locale
+fluxer	POST	/gifs/register-share	GIFs	Register gifs share	id*,q,locale	
+fluxer	GET	/gifs/search	GIFs	Search gifs		q,locale
+fluxer	GET	/gifs/suggest	GIFs	Get gifs search suggestions		q,locale
+fluxer	GET	/gifs/trending	GIFs	Get trending gifs		locale
+fluxer	GET	/gifts/{code}	Gifts	Get gift code		
+fluxer	POST	/gifts/{code}/redeem	Gifts	Redeem gift code		
+fluxer	POST	/guilds	Guilds	Create guild	name*,icon,empty_features,template	
+fluxer	GET	/guilds/{guild_id}	Guilds	Get guild		
+fluxer	PATCH	/guilds/{guild_id}	Guilds	Update guild	name,icon,system_channel_id,system_channel_flags,afk_channel_id,afk_timeout,default_message_notifications,verification_level,mfa_level,nsfw_level,nsfw,content_warning_level,content_warning_text,explicit_content_filter,banner,splash,embed_splash,splash_card_alignment,features,message_history_cutoff,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	GET	/guilds/{guild_id}/audit-logs	Guilds	List guild audit logs		limit,before,after,user_id,action_type
+fluxer	GET	/guilds/{guild_id}/bans	Guilds	List guild bans		
+fluxer	GET	/guilds/{guild_id}/bans/{user_id}	Guilds	Get guild ban		
+fluxer	PUT	/guilds/{guild_id}/bans/{user_id}	Guilds	Ban guild member	delete_message_days,delete_message_seconds,reason,ban_duration_seconds	
+fluxer	DELETE	/guilds/{guild_id}/bans/{user_id}	Guilds	Unban guild member		
+fluxer	GET	/guilds/{guild_id}/channels	Guilds	List guild channels		
+fluxer	POST	/guilds/{guild_id}/channels	Guilds	Create guild channel	topic,url,parent_id,bitrate,user_limit,voice_connection_limit,permission_overwrites,rate_limit_per_user,nsfw,nsfw_override,content_warning_level,content_warning_text,type,name,default_auto_archive_duration,default_thread_rate_limit_per_user,available_tags,default_reaction_emoji,default_sort_order,default_tag_setting,flags,default_forum_layout	
+fluxer	PATCH	/guilds/{guild_id}/channels	Guilds	Update guild channel positions		
+fluxer	POST	/guilds/{guild_id}/delete	Guilds	Delete guild	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/guilds/{guild_id}/discovery	Discovery	Apply for discovery	description*,category_type*,primary_language,custom_tags	
+fluxer	PATCH	/guilds/{guild_id}/discovery	Discovery	Edit discovery application	description,category_type,primary_language,custom_tags	
+fluxer	DELETE	/guilds/{guild_id}/discovery	Discovery	Withdraw discovery application		
+fluxer	GET	/guilds/{guild_id}/discovery	Discovery	Get discovery status		
+fluxer	POST	/guilds/{guild_id}/emojis	Guilds	Create guild emoji	name*,image*	
+fluxer	GET	/guilds/{guild_id}/emojis	Guilds	List guild emojis		
+fluxer	POST	/guilds/{guild_id}/emojis/bulk	Guilds	Bulk create guild emojis	emojis*	
+fluxer	POST	/guilds/{guild_id}/emojis/clone	Guilds	Clone guild emoji	source_emoji_id*	
+fluxer	PATCH	/guilds/{guild_id}/emojis/{emoji_id}	Guilds	Update guild emoji	name*	
+fluxer	DELETE	/guilds/{guild_id}/emojis/{emoji_id}	Guilds	Delete guild emoji		purge
+fluxer	GET	/guilds/{guild_id}/invites	Invites	List guild invites		
+fluxer	GET	/guilds/{guild_id}/members	Guilds	List guild members		limit,after
+fluxer	POST	/guilds/{guild_id}/members-search	Guilds	Search guild members	query,limit,offset,role_ids,joined_at_gte,joined_at_lte,join_source_type,source_invite_code,is_bot,user_created_at_gte,user_created_at_lte,sort_by,sort_order	
+fluxer	GET	/guilds/{guild_id}/members/@me	Guilds	Get current guild member		
+fluxer	PATCH	/guilds/{guild_id}/members/@me	Guilds	Update current guild member	nick,avatar,banner,bio,pronouns,accent_color,profile_flags,mention_flags,mute,deaf,communication_disabled_until,timeout_reason,channel_id,connection_id	
+fluxer	PUT	/guilds/{guild_id}/members/@me/roles/{role_id}	Guilds	Add current guild member role		
+fluxer	DELETE	/guilds/{guild_id}/members/@me/roles/{role_id}	Guilds	Remove current guild member role		
+fluxer	GET	/guilds/{guild_id}/members/{user_id}	Guilds	Get guild member		
+fluxer	PATCH	/guilds/{guild_id}/members/{user_id}	Guilds	Update guild member	nick,roles,avatar,banner,bio,pronouns,accent_color,profile_flags,mention_flags,mute,deaf,communication_disabled_until,timeout_reason,channel_id,connection_id	
+fluxer	DELETE	/guilds/{guild_id}/members/{user_id}	Guilds	Remove guild member		
+fluxer	PUT	/guilds/{guild_id}/members/{user_id}/roles/{role_id}	Guilds	Add guild member role		
+fluxer	DELETE	/guilds/{guild_id}/members/{user_id}/roles/{role_id}	Guilds	Remove guild member role		
+fluxer	GET	/guilds/{guild_id}/roles	Guilds	List guild roles		
+fluxer	POST	/guilds/{guild_id}/roles	Guilds	Create guild role	name*,color,permissions,icon,unicode_emoji,icon_source_role_id	
+fluxer	PATCH	/guilds/{guild_id}/roles	Guilds	Update guild role positions		
+fluxer	PATCH	/guilds/{guild_id}/roles/hoist-positions	Guilds	Update role hoist positions		
+fluxer	DELETE	/guilds/{guild_id}/roles/hoist-positions	Guilds	Reset role hoist positions		
+fluxer	GET	/guilds/{guild_id}/roles/member-counts	Guilds	Get guild role member counts		
+fluxer	PATCH	/guilds/{guild_id}/roles/{role_id}	Guilds	Update guild role	name,color,permissions,hoist,hoist_position,mentionable,icon,unicode_emoji	
+fluxer	DELETE	/guilds/{guild_id}/roles/{role_id}	Guilds	Delete guild role		
+fluxer	PUT	/guilds/{guild_id}/self-assignable-roles	Guilds	Update guild self assignable roles	sections*	
+fluxer	GET	/guilds/{guild_id}/soundboard-sounds	Soundboard	List guild soundboard sounds		
+fluxer	POST	/guilds/{guild_id}/soundboard-sounds	Soundboard	Create guild soundboard sound	name*,sound*,volume,emoji_id,emoji_name	
+fluxer	GET	/guilds/{guild_id}/soundboard-sounds/{sound_id}	Soundboard	Get guild soundboard sound		
+fluxer	PATCH	/guilds/{guild_id}/soundboard-sounds/{sound_id}	Soundboard	Update guild soundboard sound	name,volume,emoji_id,emoji_name	
+fluxer	DELETE	/guilds/{guild_id}/soundboard-sounds/{sound_id}	Soundboard	Delete guild soundboard sound		
+fluxer	POST	/guilds/{guild_id}/stickers	Guilds	Create guild sticker	name*,description,tags,image*	
+fluxer	GET	/guilds/{guild_id}/stickers	Guilds	List guild stickers		
+fluxer	POST	/guilds/{guild_id}/stickers/bulk	Guilds	Bulk create guild stickers	stickers*	
+fluxer	POST	/guilds/{guild_id}/stickers/clone	Guilds	Clone guild sticker	source_sticker_id*	
+fluxer	PATCH	/guilds/{guild_id}/stickers/{sticker_id}	Guilds	Update guild sticker	name*,description,tags	
+fluxer	DELETE	/guilds/{guild_id}/stickers/{sticker_id}	Guilds	Delete guild sticker		purge
+fluxer	GET	/guilds/{guild_id}/threads/active	Channels	List guild active threads		
+fluxer	POST	/guilds/{guild_id}/transfer-ownership	Guilds	Transfer guild ownership	new_owner_id*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	GET	/guilds/{guild_id}/vanity-url	Guilds	Get guild vanity url		
+fluxer	PATCH	/guilds/{guild_id}/vanity-url	Guilds	Update guild vanity url	code	
+fluxer	GET	/guilds/{guild_id}/voice-states/@me	Guilds	Get current user voice state		
+fluxer	PATCH	/guilds/{guild_id}/voice-states/@me	Guilds	Update current user voice state	channel_id*,suppress,request_to_speak_timestamp,silent	
+fluxer	GET	/guilds/{guild_id}/voice-states/{user_id}	Guilds	Get user voice state		
+fluxer	PATCH	/guilds/{guild_id}/voice-states/{user_id}	Guilds	Update user voice state	channel_id*,suppress	
+fluxer	GET	/guilds/{guild_id}/webhooks	Webhooks	List guild webhooks		
+fluxer	GET	/harvest-downloads/{harvest_id}	Users	Download data harvest archive		token
+fluxer	GET	/instance/badges	Instance	List instance badges		ids,after,limit,version
+fluxer	PUT	/instance/setup/account-identity	Instance	Set instance account identity	mode*,tag_style,setup_token	
+fluxer	POST	/instance/setup/token-checks	Instance	Check instance setup token	setup_token*	
+fluxer	GET	/invites/{invite_code}	Invites	Get invite		
+fluxer	POST	/invites/{invite_code}	Invites	Accept invite		
+fluxer	DELETE	/invites/{invite_code}	Invites	Delete invite		
+fluxer	POST	/invites/{invite_code}/visit	Invites	Visit invite guild		
+fluxer	GET	/ip	Geolocation	Get client geolocation		
+fluxer	GET	/klipy/featured	GIFs (Deprecated)	Get featured klipy		locale
+fluxer	POST	/klipy/register-share	GIFs (Deprecated)	Register klipy share	id*,q,locale	
+fluxer	GET	/klipy/search	GIFs (Deprecated)	Search klipy		q,locale
+fluxer	GET	/klipy/suggest	GIFs (Deprecated)	Get klipy search suggestions		q,locale
+fluxer	GET	/klipy/trending-gifs	GIFs (Deprecated)	Get trending klipy		locale
+fluxer	GET	/oauth2/@me	OAuth2	Get current user oauth2		
+fluxer	GET	/oauth2/@me/authorizations	OAuth2	List user oauth2 authorizations		
+fluxer	POST	/oauth2/@me/authorizations/revoke	OAuth2	Bulk delete user oauth2 authorizations	application_ids*	
+fluxer	DELETE	/oauth2/@me/authorizations/{application_id}	OAuth2	Delete user oauth2 authorization		
+fluxer	POST	/oauth2/applications	OAuth2	Create oauth application	name*,redirect_uris,bot_public,bot_require_code_grant	
+fluxer	GET	/oauth2/applications/@me	OAuth2	Get oauth applications me		
+fluxer	GET	/oauth2/applications/{id}	OAuth2	Get oauth application		
+fluxer	PATCH	/oauth2/applications/{id}	OAuth2	Update oauth application	name,bot_public,bot_require_code_grant,redirect_uris	
+fluxer	DELETE	/oauth2/applications/{id}	OAuth2	Delete oauth application	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	PATCH	/oauth2/applications/{id}/bot	OAuth2	Update bot profile	username,discriminator,avatar,banner,bio,bot_flags	
+fluxer	POST	/oauth2/applications/{id}/bot/reset-token	OAuth2	Reset bot token	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/oauth2/applications/{id}/client-secret/reset	OAuth2	Reset client secret	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	GET	/oauth2/applications/{id}/public	OAuth2	Get public application		
+fluxer	POST	/oauth2/authorize/consent	OAuth2	Provide oauth2 consent	response_type,client_id*,redirect_uri,scope*,state,guild_id,channel_id,permissions,code_challenge,code_challenge_method	
+fluxer	POST	/oauth2/introspect	OAuth2	Introspect oauth2 token	token*,client_id,client_secret	
+fluxer	POST	/oauth2/token	OAuth2	Exchange oauth2 token	grant_type,code,redirect_uri,client_id,client_secret,code_verifier,refresh_token	
+fluxer	POST	/oauth2/token/revoke	OAuth2	Revoke oauth2 token	token*,client_id,client_secret,token_type_hint	
+fluxer	GET	/oauth2/userinfo	OAuth2	Get oauth2 userinfo		
+fluxer	GET	/operator-pass/certificates/{token}	Operator Pass	Get operator pass certificate		
+fluxer	GET	/operator-pass/certificates/{token}/pdf	Operator Pass	Get operator pass certificate pdf		
+fluxer	POST	/operator-pass/checkout	Operator Pass	Create operator pass checkout	quantity,country_code,quote,delivery_consent,certificate_names,wall_name,wall_opt_out,labs_greeting,consent_locale,age_confirmed,is_business,cnpj	
+fluxer	PUT	/operator-pass/labs-greeting	Operator Pass	Update operator pass labs greeting	greeting*	
+fluxer	PUT	/operator-pass/labs-operators	Operator Pass	Update operator pass labs operators	show_operators*	
+fluxer	POST	/operator-pass/labs/join	Operator Pass	Join operator pass labs		
+fluxer	GET	/operator-pass/listing	Operator Pass	Get operator pass listing		
+fluxer	PUT	/operator-pass/listing	Operator Pass	Update operator pass listing	wall_name,wall_opt_out*,wall_quote,keep_as_is,release_list_opt_in	
+fluxer	GET	/operator-pass/offers/{offer_id}	Operator Pass	Get operator pass offer		
+fluxer	DELETE	/operator-pass/offers/{offer_id}	Operator Pass	Withdraw operator pass offer		
+fluxer	POST	/operator-pass/offers/{offer_id}/accept	Operator Pass	Accept operator pass offer	accept_terms*,wall_name,wall_opt_out,labs_greeting	
+fluxer	POST	/operator-pass/offers/{offer_id}/decline	Operator Pass	Decline operator pass offer		
+fluxer	GET	/operator-pass/passes	Operator Pass	List operator passes		
+fluxer	POST	/operator-pass/passes/{pass_id}/certificate-link/reset	Operator Pass	Reset operator pass certificate link		
+fluxer	POST	/operator-pass/passes/{pass_id}/offers	Operator Pass	Create operator pass offer	recipient_id,username,discriminator,confirm_last_pass	
+fluxer	POST	/operator-pass/passes/{pass_id}/withdraw	Operator Pass	Withdraw operator pass	name*	
+fluxer	GET	/operator-pass/purchases	Operator Pass	List operator pass purchases		session_id
+fluxer	POST	/operator-pass/purchases/{purchase_id}/withdraw	Operator Pass	Withdraw operator pass purchase	name*	
+fluxer	GET	/operator-pass/releases/latest	Operator Pass	Get operator pass latest release		
+fluxer	GET	/operator-pass/state	Operator Pass	Get operator pass state		country_code
+fluxer	POST	/operator-pass/visionary/turn-on	Operator Pass	Turn on operator pass visionary	certificate_name*,show_badge*,wall,labs_greeting,terms_accepted*,age_confirmed*,terms_version*,box_text_version*,consent_locale	
+fluxer	GET	/operator-pass/wall	Operator Pass	Get operator pass wall		
+fluxer	POST	/premium/cancel-pending-subscription-change	Premium	Cancel pending subscription change		
+fluxer	POST	/premium/cancel-subscription	Premium	Cancel subscription		
+fluxer	POST	/premium/change-subscription	Premium	Change subscription billing cycle	billing_cycle*,effective_at	
+fluxer	GET	/premium/current-subscription-price	Premium	Get current subscription price		
+fluxer	POST	/premium/customer-portal	Premium	Create customer portal		
+fluxer	POST	/premium/grace/end	Premium	End premium grace period		
+fluxer	PATCH	/premium/perks-disabled	Premium	Set premium perks disabled	disabled*	
+fluxer	GET	/premium/price-ids	Premium	Get price ids		country_code,distribution
+fluxer	POST	/premium/reactivate-subscription	Premium	Reactivate subscription		
+fluxer	GET	/premium/refund-eligibility	Billing	Get self serve refund eligibility		
+fluxer	POST	/premium/refund-latest	Billing	Self serve refund latest purchase		
+fluxer	GET	/premium/state	Premium	Get premium state		country_code,distribution
+fluxer	GET	/premium/store	Premium	Get store billing context		
+fluxer	POST	/premium/store/app-store/transactions	Premium	Claim app store transaction	signed_transaction*,gift_links	
+fluxer	POST	/premium/store/google-play/purchases	Premium	Claim google play purchase	purchase_token*,product_id*,package_name,gift_links	
+fluxer	GET	/premium/store/purchases	Premium	List store purchases		
+fluxer	DELETE	/premium/store/purchases/{purchase_id}	Premium	Release store purchase	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/premium/switch-to-list-price	Premium	Switch subscription to list price		
+fluxer	POST	/premium/visionary/rejoin	Premium	Rejoin visionary guild		
+fluxer	GET	/premium/withdrawals	Billing	List plutonium withdrawals		
+fluxer	POST	/premium/withdrawals/{purchase_id}	Billing	Withdraw plutonium purchase	name*,quoted_at	
+fluxer	POST	/read-states/ack	Read States	Ack read states	read_states*	
+fluxer	POST	/read-states/ack-bulk	Read States	Ack bulk messages	read_states*	
+fluxer	POST	/reports/dsa	Reports	Create dsa report	ticket,reporter_country_of_residence,revision_hash,steps,good_faith_confirmed,locale,additional_info,reporter_full_legal_name,report_type,message_link,reported_user_tag,user_id,user_tag,guild_id,invite_code	
+fluxer	POST	/reports/dsa/email/send	Reports	Send dsa report email	email*	
+fluxer	POST	/reports/dsa/email/verify	Reports	Verify dsa report email	email*,code*	
+fluxer	POST	/reports/flows/guild/submissions	Reports	Submit guild report flow	revision_hash*,steps*,locale,guild_id*,invite_code	
+fluxer	POST	/reports/flows/message/submissions	Reports	Submit message report flow	revision_hash*,steps*,locale,channel_id*,message_id*,saved_item_id	
+fluxer	POST	/reports/flows/user/submissions	Reports	Submit user report flow	revision_hash*,steps*,locale,user_id*,guild_id	
+fluxer	GET	/reports/flows/{target_type}	Reports	Get report flow		surface,locale
+fluxer	POST	/search/messages	Search	Search messages	hits_per_page,page,cursor,max_id,min_id,content,contents,exact_phrases,channel_id,exclude_channel_id,author_type,exclude_author_type,author_id,exclude_author_id,mentions,exclude_mentions,mention_everyone,pinned,has,exclude_has,embed_type,exclude_embed_type,embed_provider,exclude_embed_provider,link_hostname,exclude_link_hostname,attachment_filename,exclude_attachment_filename,attachment_extension,exclude_attachment_extension,sort_by,sort_order,include_nsfw,scope,context_channel_id,context_guild_id,channel_ids	with_saved
+fluxer	GET	/signed-downloads/{filename}	Admin	Download admin signed file		token
+fluxer	GET	/soundboard-default-sounds	Soundboard	List default soundboard sounds		
+fluxer	GET	/soundboard-sounds/{sound_id}/guild/{guild_id}	Soundboard	Get soundboard sound guild		
+fluxer	POST	/stage-instances	Channels	Create stage instance	channel_id*,topic*,privacy_level,send_start_notification,guild_scheduled_event_id	
+fluxer	GET	/stage-instances/{channel_id}	Channels	Get stage instance		
+fluxer	PATCH	/stage-instances/{channel_id}	Channels	Update stage instance	topic,privacy_level	
+fluxer	DELETE	/stage-instances/{channel_id}	Channels	Delete stage instance		disconnect_all
+fluxer	GET	/stickers/{sticker_id}/metadata	Stickers	Get sticker metadata		
+fluxer	GET	/stickers/{sticker_id}/source	Stickers	Get sticker source		
+fluxer	GET	/streams/{stream_key}/preview	Channels	Get stream preview		
+fluxer	POST	/streams/{stream_key}/preview	Channels	Upload stream preview	channel_id*,thumbnail*,content_type	
+fluxer	DELETE	/streams/{stream_key}/preview	Channels	Delete stream preview		
+fluxer	POST	/streams/{stream_key}/preview/upload-url	Channels	Create stream preview upload url	channel_id*,content_type	
+fluxer	PATCH	/streams/{stream_key}/stream	Channels	Update stream region	region	
+fluxer	POST	/stripe/checkout/gift	Billing	Create gift checkout session	price_id*,country_code,client_geoip_country_code,eu_withdrawal_waiver_accepted,payment_method,is_business,cnpj,distribution,distribution_token,quantity,gift_links	
+fluxer	POST	/stripe/checkout/subscription	Billing	Create checkout session	price_id*,country_code,client_geoip_country_code,eu_withdrawal_waiver_accepted,payment_method,is_business,cnpj,distribution,distribution_token,quantity,gift_links	
+fluxer	POST	/stripe/webhook	Billing	Process stripe webhook		
+fluxer	GET	/tenor/featured	GIFs (Deprecated)	Get featured tenor		locale
+fluxer	POST	/tenor/register-share	GIFs (Deprecated)	Register tenor share	id*,q,locale	
+fluxer	GET	/tenor/search	GIFs (Deprecated)	Search tenor		q,locale
+fluxer	GET	/tenor/suggest	GIFs (Deprecated)	Get tenor search suggestions		q,locale
+fluxer	GET	/tenor/trending-gifs	GIFs (Deprecated)	Get trending tenor		locale
+fluxer	POST	/unfurl	Debug	Debug unfurl	url*	
+fluxer	GET	/users/@me	Users	Get current user		
+fluxer	PATCH	/users/@me	Users	Update current user	username,discriminator,global_name,email,new_password,password,avatar,banner,bio,pronouns,accent_color,timezone,timezone_privacy_flags,hidden_profile_badges,premium_badge_hidden,premium_badge_masked,premium_badge_timestamp_hidden,premium_badge_sequence_hidden,operator_pass_badge_hidden,operator_pass_badge_timestamp_hidden,operator_pass_badge_count_hidden,premium_enabled_override,has_dismissed_premium_onboarding,has_unread_gift_inventory,mention_flags,email_token,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	DELETE	/users/@me/age-range	Users	Remove age range		
+fluxer	POST	/users/@me/age-range	Users	Submit age range	key_id*,assertion*,client_data*	
+fluxer	POST	/users/@me/age-range/play-integrity	Users	Submit play integrity age range	package_name*,integrity_token*,client_data*	
+fluxer	POST	/users/@me/app-attest/challenge	Users	Create app attest challenge	purpose*	
+fluxer	POST	/users/@me/app-attest/keys	Users	Register app attest key	key_id*,attestation*,challenge*	
+fluxer	GET	/users/@me/applications	OAuth2	List user applications		
+fluxer	POST	/users/@me/attachment-token	Messages	Create attachment token	url*	
+fluxer	DELETE	/users/@me/authorized-ips	Users	Forget authorized ips	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	GET	/users/@me/billing/documents	Billing	List billing documents		before,limit
+fluxer	GET	/users/@me/billing/documents/{document_id}/pdf	Billing	Download billing document		
+fluxer	GET	/users/@me/channels	Users	List private channels		
+fluxer	POST	/users/@me/channels	Users	Create private channel	recipient_id,recipients	
+fluxer	POST	/users/@me/channels/messages/preload	Users	Preload messages for channels alt	channels*	
+fluxer	PUT	/users/@me/channels/{channel_id}/pin	Users	Pin direct message channel		
+fluxer	DELETE	/users/@me/channels/{channel_id}/pin	Users	Unpin direct message channel		
+fluxer	POST	/users/@me/claim	Users	Claim account	email,password	
+fluxer	GET	/users/@me/connections	Connections	List connections		
+fluxer	POST	/users/@me/connections	Connections	Initiate connection	type*,identifier*,visibility_flags	
+fluxer	POST	/users/@me/connections/bluesky/authorize	Connections	Authorize bluesky connection	handle*	
+fluxer	POST	/users/@me/connections/oauth/{provider_id}/authorize	Connections	Authorize oauth connection		
+fluxer	PATCH	/users/@me/connections/reorder	Connections	Reorder connections	connection_ids*	
+fluxer	POST	/users/@me/connections/verify	Connections	Verify and create connection	initiation_token*,visibility_flags	
+fluxer	PATCH	/users/@me/connections/{type}/{connection_id}	Connections	Update connection	visibility_flags,sort_order	
+fluxer	DELETE	/users/@me/connections/{type}/{connection_id}	Connections	Delete connection		
+fluxer	PUT	/users/@me/date-of-birth	Users	Set user date of birth	date_of_birth*	
+fluxer	POST	/users/@me/date-of-birth/skip	Users	Skip user date of birth		
+fluxer	POST	/users/@me/delete	Users	Delete current user account	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge,immediate,delete_messages	
+fluxer	POST	/users/@me/disable	Users	Disable current user account	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/users/@me/email-change/apply	Users	Apply email change	email_token*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/users/@me/email-change/bounced/request-new	Users	Request bounced email replacement	new_email*	
+fluxer	POST	/users/@me/email-change/bounced/resend-new	Users	Resend bounced email replacement code	ticket*	
+fluxer	POST	/users/@me/email-change/bounced/verify-new	Users	Verify bounced email replacement	ticket*,code*	
+fluxer	POST	/users/@me/email-change/request-new	Users	Request new email address	ticket*,new_email*,original_proof*,new_password	
+fluxer	POST	/users/@me/email-change/resend-new	Users	Resend new email confirmation	ticket*	
+fluxer	POST	/users/@me/email-change/resend-original	Users	Resend original email confirmation	ticket*	
+fluxer	POST	/users/@me/email-change/start	Users	Start email change		
+fluxer	POST	/users/@me/email-change/verify-new	Users	Verify new email address	ticket*,code*,original_proof*	
+fluxer	POST	/users/@me/email-change/verify-original	Users	Verify original email address	ticket*,code*	
+fluxer	POST	/users/@me/email-verification/confirm	Users	Confirm email verification	code*	
+fluxer	POST	/users/@me/email-verification/send	Users	Send email verification code		
+fluxer	PUT	/users/@me/entrance-sound-selections	Users	Set entrance sound selection	scope_id*,sound_id*	
+fluxer	GET	/users/@me/entrance-sounds	Users	List entrance sounds		
+fluxer	POST	/users/@me/entrance-sounds	Users	Upload entrance sound	name*,audio*	
+fluxer	PATCH	/users/@me/entrance-sounds/{sound_id}	Users	Rename entrance sound	name*	
+fluxer	DELETE	/users/@me/entrance-sounds/{sound_id}	Users	Delete entrance sound		
+fluxer	POST	/users/@me/favorite-gifs/resolve	Saved Media	Resolve gif urls	urls*	
+fluxer	GET	/users/@me/favorites	Favorites	List favorite items		cursor,limit,kind
+fluxer	POST	/users/@me/favorites	Favorites	Favorite item	source*,kind,name,alt_text,tags,preview,nonce,favorited_at	
+fluxer	GET	/users/@me/favorites/boot	Favorites	Boot favorite items		cursor
+fluxer	POST	/users/@me/favorites/bulk-delete	Favorites	Bulk unfavorite items	item_ids*	
+fluxer	GET	/users/@me/favorites/search	Favorites	Search favorite items		q,kind,limit,cursor,guild_id,channel_id,author_id,has
+fluxer	GET	/users/@me/favorites/state	Favorites	Get favorites state		
+fluxer	POST	/users/@me/favorites/upload	Favorites	Upload favorite item		
+fluxer	GET	/users/@me/favorites/{item_id}	Favorites	Get favorite item		
+fluxer	PATCH	/users/@me/favorites/{item_id}	Favorites	Update favorite item	name,alt_text,tags	
+fluxer	DELETE	/users/@me/favorites/{item_id}	Favorites	Unfavorite item		
+fluxer	PUT	/users/@me/favorites/{item_id}/file	Favorites	Restore favorite file		
+fluxer	GET	/users/@me/gifts	Users	List user gifts		
+fluxer	POST	/users/@me/gifts/links	Users	Create user gift links	duration_type,duration_quantity,codes,count,recipient_user_id,guild_id,non_premium_only,expires_in,idempotency_key	
+fluxer	PATCH	/users/@me/gifts/{code}	Users	Update user gift claim rules	recipient_user_id,guild_id,non_premium_only	
+fluxer	POST	/users/@me/gifts/{code}/link	Users	Create user gift link	expires_in	
+fluxer	DELETE	/users/@me/gifts/{code}/link	Users	Delete user gift link		
+fluxer	GET	/users/@me/guild-visits	Users	List my guild visits		
+fluxer	DELETE	/users/@me/guild-visits/{guild_id}	Users	Leave guild visit		
+fluxer	POST	/users/@me/guild-visits/{guild_id}/join	Users	Join visited guild		
+fluxer	GET	/users/@me/guilds	Guilds	List guilds		before,after,limit,with_counts
+fluxer	PATCH	/users/@me/guilds/@me/settings	Users	Update dm notification settings	message_notifications,muted,mute_config,mobile_push,suppress_everyone,suppress_roles,hide_muted_channels,channel_overrides,unread_badges,join_sound	
+fluxer	DELETE	/users/@me/guilds/{guild_id}	Guilds	Leave guild	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	delete_messages
+fluxer	POST	/users/@me/guilds/{guild_id}/messages/bulk-delete-mine	Guilds	Bulk delete my messages in guild	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	PATCH	/users/@me/guilds/{guild_id}/settings	Users	Update guild settings for user	message_notifications,muted,mute_config,mobile_push,suppress_everyone,suppress_roles,hide_muted_channels,channel_overrides,unread_badges,join_sound	
+fluxer	POST	/users/@me/harvest	Users	Request data harvest		
+fluxer	POST	/users/@me/harvest/filtered	Users	Request filtered data harvest	scope,include_dms,include_dms_closed,include_group_dms,include_guilds,guild_filter_mode,excluded_guild_ids,included_guild_ids,start_date,end_date	
+fluxer	GET	/users/@me/harvest/latest	Users	Get latest data harvest		
+fluxer	GET	/users/@me/harvest/{harvest_id}	Users	Get data harvest status		
+fluxer	GET	/users/@me/harvest/{harvest_id}/download	Users	Get data harvest download url		
+fluxer	GET	/users/@me/legacy-sounds	Users	List legacy sounds		
+fluxer	DELETE	/users/@me/legacy-sounds/{sound_id}	Users	Delete legacy sound		
+fluxer	GET	/users/@me/memes	Saved Media	List favorite memes		
+fluxer	POST	/users/@me/memes	Saved Media	Create meme from url	alt_text,tags,url*,gif_slug,gif_provider,media,name	
+fluxer	GET	/users/@me/memes/{meme_id}	Saved Media	Get favorite meme		
+fluxer	PATCH	/users/@me/memes/{meme_id}	Saved Media	Update favorite meme	name,alt_text,tags	
+fluxer	DELETE	/users/@me/memes/{meme_id}	Saved Media	Delete favorite meme		
+fluxer	GET	/users/@me/mentions	Users	List mentions for current user		limit,roles,everyone,guilds,before,guild_id,with_saved
+fluxer	POST	/users/@me/mentions/read	Users	Mark mentions read	message_ids*	
+fluxer	DELETE	/users/@me/mentions/{message_id}	Users	Delete mention		
+fluxer	POST	/users/@me/messages/bulk-delete-mine	Users	Bulk delete my messages	scope,include_dms,include_dms_closed,include_group_dms,include_guilds,guild_filter_mode,excluded_guild_ids,included_guild_ids,start_date,end_date,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/users/@me/messages/delete	Users	Request bulk message deletion	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	DELETE	/users/@me/messages/delete	Users	Cancel bulk message deletion		
+fluxer	POST	/users/@me/mfa/backup-codes	Users	Get backup codes mfa	regenerate*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/users/@me/mfa/backup-codes/challenge	Users	Start backup codes challenge		
+fluxer	POST	/users/@me/mfa/backup-codes/challenge/regenerate	Users	Regenerate backup codes challenge	ticket*,verification_proof*	
+fluxer	POST	/users/@me/mfa/backup-codes/challenge/resend	Users	Resend backup codes challenge	ticket*	
+fluxer	POST	/users/@me/mfa/backup-codes/challenge/verify	Users	Verify backup codes challenge	ticket*,code*	
+fluxer	POST	/users/@me/mfa/totp/disable	Users	Disable totp mfa	code*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/users/@me/mfa/totp/enable	Users	Enable totp mfa	secret*,code*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	GET	/users/@me/mfa/webauthn/credentials	Users	List webauthn credentials		
+fluxer	POST	/users/@me/mfa/webauthn/credentials	Users	Register webauthn credential	response*,challenge*,name*	
+fluxer	POST	/users/@me/mfa/webauthn/credentials/registration-options	Users	Get webauthn registration options	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	rp_id
+fluxer	PATCH	/users/@me/mfa/webauthn/credentials/{credential_id}	Users	Update webauthn credential	name*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	DELETE	/users/@me/mfa/webauthn/credentials/{credential_id}	Users	Delete webauthn credential	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	GET	/users/@me/mfa/webauthn/migration	Users	Get webauthn migration		
+fluxer	POST	/users/@me/mfa/webauthn/migration	Users	Complete webauthn migration	response*,challenge*	
+fluxer	POST	/users/@me/mfa/webauthn/migration/registration-options	Users	Get webauthn migration registration options		
+fluxer	PUT	/users/@me/mfa/webauthn/two-factor	Users	Set webauthn two factor	enabled*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/users/@me/mobile-devices	Users	Register mobile push device	platform*,token*,user_agent,app_id,provider_environment,encryption_key,auth_secret	
+fluxer	GET	/users/@me/mobile-devices	Users	List mobile push devices		
+fluxer	POST	/users/@me/mobile-devices/unregister	Users	Unregister mobile push device	platform*,token*,app_id,provider_environment	
+fluxer	DELETE	/users/@me/mobile-devices/{device_id}	Users	Delete mobile push device		
+fluxer	GET	/users/@me/notes	Users	List current user notes		
+fluxer	GET	/users/@me/notes/{target_id}	Users	Get note on user		
+fluxer	PUT	/users/@me/notes/{target_id}	Users	Set note on user	note	
+fluxer	POST	/users/@me/passkey-bridge	Users	Start passkey bridge sudo	runner*,nonce_hash*	
+fluxer	POST	/users/@me/passkey-bridge/{ceremony_id}/redeem	Users	Redeem passkey bridge sudo	nonce*,completion_code*	
+fluxer	POST	/users/@me/password	Users	Update current user password	new_password*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/users/@me/password-change/complete	Users	Complete password change	ticket*,verification_proof*,new_password*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/users/@me/password-change/resend	Users	Resend password change code	ticket*	
+fluxer	POST	/users/@me/password-change/start	Users	Start password change		
+fluxer	POST	/users/@me/password-change/verify	Users	Verify password change code	ticket*,code*	
+fluxer	POST	/users/@me/play-integrity/challenge	Users	Create play integrity challenge		
+fluxer	POST	/users/@me/preload-messages	Users	Preload messages for channels	channels*	
+fluxer	POST	/users/@me/premium/reset	Users	Reset current user premium state		
+fluxer	POST	/users/@me/profile-badges/preview	Users	Preview profile badges	hidden_profile_badges,premium_badge_masked,premium_badge_timestamp_hidden,operator_pass_badge_timestamp_hidden,operator_pass_badge_count_hidden,premium_badge_hidden,premium_badge_sequence_hidden,operator_pass_badge_hidden	
+fluxer	POST	/users/@me/push/rotate	Users	Rotate push subscription	old_endpoint*,endpoint*,keys*,user_agent,installed_app	
+fluxer	POST	/users/@me/push/subscribe	Users	Subscribe to push notifications	endpoint*,keys*,user_agent,installed_app	
+fluxer	GET	/users/@me/push/subscriptions	Users	List push subscriptions		
+fluxer	DELETE	/users/@me/push/subscriptions/{subscription_id}	Users	Unsubscribe from push notifications		
+fluxer	GET	/users/@me/recovery-kit	Users	Get recovery kit status		
+fluxer	POST	/users/@me/recovery-kit	Users	Create recovery kit	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	GET	/users/@me/relationships	Users	List user relationships		
+fluxer	POST	/users/@me/relationships	Users	Send friend request by tag	username*,discriminator	
+fluxer	POST	/users/@me/relationships/bulk-ignore	Users	Bulk ignore friend requests	filter,max_account_age_seconds	
+fluxer	POST	/users/@me/relationships/{user_id}	Users	Send friend request	staff_force_accept	
+fluxer	PUT	/users/@me/relationships/{user_id}	Users	Accept or update friend request	type	
+fluxer	DELETE	/users/@me/relationships/{user_id}	Users	Remove relationship		
+fluxer	PATCH	/users/@me/relationships/{user_id}	Users	Update relationship nickname	nickname*	
+fluxer	GET	/users/@me/saved-messages	Users	List saved messages		limit,before
+fluxer	POST	/users/@me/saved-messages	Users	Save message	channel_id*,message_id*	
+fluxer	DELETE	/users/@me/saved-messages/{message_id}	Users	Unsave message		
+fluxer	GET	/users/@me/settings	Users	Get current user settings		
+fluxer	PATCH	/users/@me/settings	Users	Update current user settings	flags,status,status_resets_at,status_resets_to,theme,guild_positions,locale,regional_format,restricted_guilds,bot_restricted_guilds,default_guilds_restricted,bot_default_guilds_restricted,inline_attachment_media,inline_embed_media,gif_auto_play,render_embeds,render_reactions,animate_emoji,animate_stickers,render_spoilers,message_display_compact,friend_source_flags,incoming_call_flags,group_dm_add_permission_flags,guild_folders,custom_status,afk_timeout,time_format,timestamp_format,developer_mode,trusted_domains,default_hide_muted_channels,sensitive_content_friend_dm_filter,sensitive_content_non_friend_dm_filter,sensitive_content_guild_filter,allow_mature_content_on_ios,staff_dm_access_user_ids,profile_privacy,default_share_voice_activity,privacy_setup_version,synced_preferences,synced_preferences_base_hash	
+fluxer	PUT	/users/@me/settings/voice-activity-sharing	Users	Update voice activity sharing default	share_voice_activity*	
+fluxer	DELETE	/users/@me/sso	Users	Unlink sso	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/users/@me/sso/link/start	Users	Start sso link	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+fluxer	POST	/users/@me/sudo/email-code	Users	Send sudo email code		
+fluxer	GET	/users/@me/sudo/mfa-methods	Users	List sudo mfa methods		
+fluxer	POST	/users/@me/sudo/webauthn/authentication-options	Users	Get sudo webauthn authentication options		rp_id
+fluxer	POST	/users/@me/terms-acceptance	Users	Accept updated terms		
+fluxer	POST	/users/@me/themes	Themes	Create theme	css*	
+fluxer	GET	/users/check-tag	Users	Check username tag availability		username,discriminator
+fluxer	GET	/users/{target_id}/profile	Users	Get user profile		guild_id,with_mutual_friends,with_mutual_guilds
+fluxer	GET	/users/{user_id}	Users	Get user by id		
+fluxer	POST	/voice/channels/{channel_id}/entrance-sound	Voice	Play entrance sound	sound_id*	
+fluxer	POST	/voice/fluxer-voice/outcome-reports	Voice	Create voice fluxer voice outcome report	connection_id*,engine*,native_unavailable*,native_stop*,host_exit*,outcome*,os*,app_version*,desktop_version*,qoe	
+fluxer	POST	/voice/fluxer-voice/server-checks	Voice	Create voice fluxer voice server check	connection_id*,endpoint*	
+fluxer	POST	/voice/join	Voice	Create voice join	server_id,region_id,endpoint*,api_key*,api_secret*,latitude,longitude,soft_connection_limit,public_ipv4,public_ipv6,backend	
+fluxer	POST	/voice/join/preview	Voice	Preview voice join	public_ipv4,public_ipv6,region_id,cpu_count,memory_bytes,rexctl_version	
+fluxer	GET	/voice/node	Voice	Get voice node		
+fluxer	PATCH	/voice/node	Voice	Update voice node	endpoint,draining,latitude,longitude,soft_connection_limit,public_ipv4,public_ipv6,stopping,evacuate,stop_grace_ms	
+fluxer	DELETE	/voice/node	Voice	Delete voice node		
+fluxer	POST	/voice/p2p/connection-reports	Voice	Create voice p2p connection reports		
+fluxer	PUT	/voice/public-keys	Voice	Publish voice public key	key_version*,public_key*,signature*	
+fluxer	POST	/voice/{user_id}/match-public-key	Voice	Match voice public key	key_version*,public_key*	
+fluxer	GET	/webhooks/{webhook_id}	Webhooks	Get webhook		
+fluxer	PATCH	/webhooks/{webhook_id}	Webhooks	Update webhook	name,avatar,channel_id	
+fluxer	DELETE	/webhooks/{webhook_id}	Webhooks	Delete webhook		
+fluxer	GET	/webhooks/{webhook_id}/{token}	Webhooks	Get webhook with token		
+fluxer	PATCH	/webhooks/{webhook_id}/{token}	Webhooks	Update webhook with token	name,avatar	
+fluxer	DELETE	/webhooks/{webhook_id}/{token}	Webhooks	Delete webhook with token		
+fluxer	POST	/webhooks/{webhook_id}/{token}	Webhooks	Execute webhook	content,embeds,poll,message_reference,allowed_mentions,flags,nonce,favorite_meme_id,favorite_item_id,sticker_ids,tts,username,avatar_url,attachments,thread_name,applied_tags	wait,thread_id
+fluxer	POST	/webhooks/{webhook_id}/{token}/github	Webhooks	Execute github webhook	action,answer,check_run,check_suite,comment,commits,compare,discussion,forced,forkee,head_commit,issue,member,pull_request,ref_type,ref,release,repository,review,sender*	thread_id
+fluxer	POST	/webhooks/{webhook_id}/{token}/instatus	Webhooks	Execute instatus webhook	meta,page,incident,maintenance,component_update,component	
+fluxer	POST	/webhooks/{webhook_id}/{token}/libredesk	Webhooks	Execute libredesk webhook	event*,payload*	thread_id
+fluxer	GET	/webhooks/{webhook_id}/{token}/messages/{message_id}	Webhooks	Get webhook message		thread_id
+fluxer	PATCH	/webhooks/{webhook_id}/{token}/messages/{message_id}	Webhooks	Edit webhook message	content,embeds,flags,allowed_mentions	thread_id
+fluxer	DELETE	/webhooks/{webhook_id}/{token}/messages/{message_id}	Webhooks	Delete webhook message		thread_id
+fluxer	POST	/webhooks/{webhook_id}/{token}/slack	Webhooks	Execute slack webhook	text,username,icon_url,attachments	thread_id
+stoat	PATCH	/auth/account/change/email	Account	Change Email	email*,current_password*	
+stoat	PATCH	/auth/account/change/password	Account	Change Password	password*,current_password*	
+stoat	PUT	/auth/account/delete	Account	Confirm Account Deletion	token*	
+stoat	POST	/auth/account/create	Account	Create Account	email*,password*,invite,captcha	
+stoat	POST	/auth/account/delete	Account	Delete Account		
+stoat	POST	/auth/account/disable	Account	Disable Account		
+stoat	GET	/auth/account/	Account	Fetch Account		
+stoat	PATCH	/auth/account/reset_password	Account	Password Reset	token*,password*,remove_sessions	
+stoat	POST	/auth/account/reverify	Account	Resend Verification	email*,captcha	
+stoat	POST	/auth/account/reset_password	Account	Send Password Reset	email*,captcha	
+stoat	POST	/auth/account/verify/{code}	Account	Verify Email		
+stoat	POST	/bots/create	Bots	Create Bot		
+stoat	DELETE	/bots/{bot_id}	Bots	Delete Bot		
+stoat	PUT	/bots/{bot_id}/discover	Bots	Add bot to Discover		
+stoat	GET	/bots/{bot_id}/discover	Bots	Get Discover request status		
+stoat	DELETE	/bots/{bot_id}/discover	Bots	Delete Discover request		
+stoat	PATCH	/bots/{bot_id}	Bots	Edit Bot	name,public,default_permissions,analytics,interactions_url,remove	
+stoat	GET	/bots/{bot_id}	Bots	Fetch Bot		
+stoat	GET	/bots/@me	Bots	Fetch Owned Bots		
+stoat	GET	/bots/{target}/invite	Bots	Fetch Public Bot		
+stoat	POST	/bots/{target}/invite	Bots	Invite Bot		permissions
+stoat	PUT	/channels/{target}/ack/{message}	Channels	Acknowledge Message		
+stoat	DELETE	/channels/{target}	Channels	Close Channel		leave_silently
+stoat	PATCH	/channels/{target}	Channels	Edit Channel	name,description,owner,icon,nsfw,archived,voice,slowmode,remove	
+stoat	GET	/channels/{target}	Channels	Fetch Channel		
+stoat	PUT	/channels/{group_id}/recipients/{member_id}	Channels	Add Member to Group		
+stoat	POST	/channels/create	Channels	Create Group	name*,description,icon,users*,nsfw	
+stoat	DELETE	/channels/{group_id}/recipients/{member_id}	Channels	Remove Member from Group		
+stoat	POST	/channels/{target}/invites	Channels	Create Invite		
+stoat	GET	/channels/{target}/members	Channels	Fetch Group Members		
+stoat	DELETE	/channels/{target}/messages/bulk	Channels	Bulk Delete Messages		
+stoat	DELETE	/channels/{target}/messages/{msg}/reactions	Channels	Remove All Reactions from Message		
+stoat	DELETE	/channels/{target}/messages/{msg}	Channels	Delete Message		
+stoat	PATCH	/channels/{target}/messages/{msg}	Channels	Edit Message		
+stoat	GET	/channels/{target}/messages/{msg}	Channels	Fetch Message		
+stoat	POST	/channels/{target}/messages/{msg}/pin	Channels	Pins a message		
+stoat	GET	/channels/{target}/messages	Channels	Fetch Messages		limit,before,after,sort,nearby,include_users
+stoat	PUT	/channels/{target}/messages/{msg}/reactions/{emoji}	Channels	Add Reaction to Message		
+stoat	POST	/channels/{target}/search	Channels	Search for Messages		
+stoat	POST	/channels/{target}/messages	Channels	Send Message	nonce,content,attachments,voice,replies,embeds,masquerade,interactions,flags,auto_ack	
+stoat	DELETE	/channels/{target}/messages/{msg}/pin	Channels	Unpins a message		
+stoat	DELETE	/channels/{target}/messages/{msg}/reactions/{emoji}	Channels	Remove Reaction(s) to Message		user_id,remove_all
+stoat	GET	/channels/{target}/notifications	Channels	Get notification preferences for the channel		
+stoat	PUT	/channels/{target}/notifications	Channels	Set notification preferences for the channel		
+stoat	PUT	/channels/{target}/permissions/{role_id}	Channels	Set Role Permission	permissions*	
+stoat	PUT	/channels/{target}/permissions/default	Channels	Set Default Permission		
+stoat	POST	/channels/{target}/join_call	Channels	Join Call	node,force_disconnect,recipients	
+stoat	PUT	/channels/{target}/end_ring/{target_user}	Channels	Stop Ring		
+stoat	POST	/channels/{channel_id}/webhooks	Channels	Creates a webhook	name*,avatar	
+stoat	GET	/channels/{channel_id}/webhooks	Channels	Gets all webhooks		
+stoat	PUT	/custom/emoji/{emoji_id}	Customisation	Create New Emoji	name*,parent*,nsfw	
+stoat	DELETE	/custom/emoji/{emoji_id}	Customisation	Delete Emoji		
+stoat	PATCH	/custom/emoji/{emoji_id}	Customisation	Edit Emoji	name	
+stoat	GET	/custom/emoji/{emoji_id}	Customisation	Fetch Emoji		
+stoat	DELETE	/invites/{target}	Invites	Delete Invite		
+stoat	GET	/invites/{target}	Invites	Fetch Invite		
+stoat	POST	/invites/{target}	Invites	Join Invite		
+stoat	PUT	/auth/mfa/ticket	Mfa	Create MFA ticket		
+stoat	POST	/auth/mfa/recovery	Mfa	Fetch Recovery Codes		
+stoat	GET	/auth/mfa/	Mfa	MFA Status		
+stoat	PATCH	/auth/mfa/recovery	Mfa	Generate Recovery Codes		
+stoat	GET	/auth/mfa/methods	Mfa	Get MFA Methods		
+stoat	DELETE	/auth/mfa/totp	Mfa	Disable TOTP 2FA		
+stoat	PUT	/auth/mfa/totp	Mfa	Enable TOTP 2FA		
+stoat	POST	/auth/mfa/totp	Mfa	Generate TOTP Secret		
+stoat	POST	/onboard/complete	Onboard	New User Data		
+stoat	GET	/onboard/hello	Onboard	Onboarding Status		
+stoat	POST	/policy/acknowledge	Policy	Acknowledge Policy Changes		
+stoat	POST	/push/subscribe	Push	Push Subscribe	endpoint*,p256dh*,auth*	
+stoat	POST	/push/unsubscribe	Push	Unsubscribe		
+stoat	GET	/	Root	hCaptcha Configuration		
+stoat	POST	/safety/report	Safety	Report Data		
+stoat	GET	/servers/{target}/audit_logs	Servers	Audit Log Query		user,target,before,after,limit
+stoat	PUT	/servers/{server}/bans/{target}	Servers	Ban User	reason,delete_message_seconds	
+stoat	GET	/servers/{target}/bans	Servers	Fetch Bans		
+stoat	DELETE	/servers/{server}/bans/{target}	Servers	Unban user		
+stoat	POST	/servers/{server}/channels	Servers	Create Channel	channel_type*,name*,description,nsfw,voice	
+stoat	PUT	/servers/{server}/discover	Servers	Add server to Discover		
+stoat	GET	/servers/{server}/discover	Servers	Get Discover request status		
+stoat	DELETE	/servers/{server}/discover	Servers	Delete Discover request		
+stoat	GET	/servers/{target}/emojis	Servers	Fetch Server Emoji		
+stoat	GET	/servers/{target}/invites	Servers	Fetch Invites		
+stoat	PATCH	/servers/{server_id}/members/{member_id}	Servers	Edit Member	nickname,pronouns,avatar,roles,timeout,can_publish,can_receive,voice_channel,remove	
+stoat	GET	/servers/{target}/members_experimental_query	Servers	Query Parameters		
+stoat	GET	/servers/{server_id}/members/{member_id}	Servers	Fetch Member		roles
+stoat	GET	/servers/{target}/members	Servers	Fetch Members		exclude_offline
+stoat	DELETE	/servers/{server_id}/members/{member_id}	Servers	Kick Member		
+stoat	GET	/servers/{target}/notifications	Servers	Get notification preferences for the server		
+stoat	PUT	/servers/{target}/notifications	Servers	Set notification preferences for the server		
+stoat	PUT	/servers/{target}/permissions/{role_id}	Servers	Set Role Permission	permissions*	
+stoat	PUT	/servers/{target}/permissions/default	Servers	Set Default Permission		
+stoat	POST	/servers/{target}/roles	Servers	Create Role	name*,rank	
+stoat	DELETE	/servers/{target}/roles/{role_id}	Servers	Delete Role		
+stoat	PATCH	/servers/{target}/roles/{role_id}	Servers	Edit Role	name,colour,hoist,rank,icon,remove	
+stoat	PATCH	/servers/{target}/roles/ranks	Servers	Edits server roles ranks	ranks	
+stoat	GET	/servers/{target}/roles/{role_id}	Servers	Fetch Role		
+stoat	PUT	/servers/{target}/ack	Servers	Mark Server As Read		
+stoat	POST	/servers/create	Servers	Create Server	name*,description,nsfw	
+stoat	DELETE	/servers/{target}	Servers	Delete / Leave Server		leave_silently
+stoat	PATCH	/servers/{target}	Servers	Edit Server	name,description,icon,banner,categories,system_messages,flags,discoverable,analytics,owner,remove	
+stoat	GET	/servers/{target}	Servers	Fetch Server		include_channels
+stoat	PATCH	/auth/session/{id}	Session	Edit Session	friendly_name*	
+stoat	GET	/auth/session/all	Session	Fetch Sessions		
+stoat	POST	/auth/session/login	Session	Login	email,password,friendly_name,mfa_ticket,mfa_response	
+stoat	POST	/auth/session/logout	Session	Logout		
+stoat	DELETE	/auth/session/{id}	Session	Revoke Session		
+stoat	DELETE	/auth/session/all	Session	Delete All Sessions		revoke_self
+stoat	POST	/sync/settings/fetch	Sync	Fetch Settings		
+stoat	GET	/sync/unreads	Sync	Fetch Unreads		
+stoat	POST	/sync/settings/set	Sync	Set Settings		timestamp
+stoat	PUT	/users/{target}/friend	Users	Accept Friend Request		
+stoat	PUT	/users/{target}/block	Users	Block User		
+stoat	PATCH	/users/@me/username	Users	Username Information		
+stoat	PATCH	/users/{target}	Users	Edit User	display_name,pronouns,avatar,status,profile,badges,flags,remove	
+stoat	GET	/users/dms	Users	Fetch Direct Message Channels		
+stoat	GET	/users/@me/entitlements	Users	Fetch Entitlements		
+stoat	GET	/users/{target}/profile	Users	Fetch User Profile		
+stoat	GET	/users/@me	Users	Fetch Self		
+stoat	GET	/users/{target}	Users	Fetch User		
+stoat	GET	/users/{target}/flags	Users	Fetch User Flags		
+stoat	GET	/users/{target}/mutual	Users	Fetch Mutual Friends, Servers, Groups and DMs		
+stoat	GET	/users/{target}/default_avatar	Users	Fetch Default Avatar		
+stoat	GET	/users/{target}/dm	Users	Open Direct Message		
+stoat	DELETE	/users/{target}/friend	Users	Deny Friend Request / Remove Friend		
+stoat	POST	/users/friend	Users	Send Friend Request	username*	
+stoat	DELETE	/users/{target}/block	Users	Unblock User		
+stoat	DELETE	/webhooks/{webhook_id}	Webhooks	Deletes a webhook		
+stoat	DELETE	/webhooks/{webhook_id}/{token}/{message_id}	Webhooks	Deletes a webhook message		
+stoat	DELETE	/webhooks/{webhook_id}/{token}	Webhooks	Deletes a webhook		
+stoat	PATCH	/webhooks/{webhook_id}	Webhooks	Edits a webhook	name,avatar,permissions,remove	
+stoat	PATCH	/webhooks/{webhook_id}/{token}/{message_id}	Webhooks	Edits a webhook message	content,embeds	
+stoat	PATCH	/webhooks/{webhook_id}/{token}	Webhooks	Edits a webhook	name,avatar,permissions,remove	
+stoat	POST	/webhooks/{webhook_id}/{token}	Webhooks	Executes a webhook	nonce,content,attachments,voice,replies,embeds,masquerade,interactions,flags,auto_ack	
+stoat	POST	/webhooks/{webhook_id}/{token}/github	Webhooks	Executes a webhook specific to github		
+stoat	GET	/webhooks/{webhook_id}	Webhooks	Gets a webhook		
+stoat	GET	/webhooks/{webhook_id}/{token}	Webhooks	Gets a webhook		

@@ -1,0 +1,648 @@
+import { ScrollView, AboutSlint } from "std-widgets.slint";
+import { Theme, Icon, IconButton, Btn, Avatar, Badge, Field, Toggle, PersonItem, PersonRow, Header, Section, Particles } from "common.slint";
+import { MessageList, Composer, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip } from "chat.slint";
+export { Theme, PersonItem, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip }
+
+export struct ServerItem { key: string, name: string, initials: string, icon: image, has-icon: bool, net: string, unread: bool, mentions: int, selected: bool, offline: bool }
+// kind: 0 text, 1 voice, 2 announcement, 3 forum, 4 thread, 5 link, 6 stage, 10 category, 20 private, 30 someone in voice
+export struct ChannelItem { id: string, name: string, kind: int, unread: bool, mentions: int, selected: bool, note: string, avatar: image, has-avatar: bool, initials: string, presence: int, speaking: bool, muted: bool, deaf: bool, live: bool, closed: bool }
+export struct MenuItem { id: string, label: string, danger: bool }
+export struct FormField { label: string, value: string, secret: bool, hint: string }
+export struct TileItem { id: string, name: string, avatar: image, has-avatar: bool, initials: string, speaking: bool, muted: bool, deaf: bool, live: bool, camera: bool, pic: image, has-pic: bool, feed: string, watching: bool }
+export struct ThemeItem { id: string, name: string, a: color, b: color, c: color, text: color, selected: bool }
+export struct AccountItem { id: string, name: string, net: string, note: string }
+export struct ApiItem { index: int, method: string, path: string, title: string, group: string }
+export struct EmojiItem { insert: string, text: string, pic: image, has-pic: bool, name: string }
+
+component NetTag inherits Rectangle {
+    in property <string> net;
+    visible: net != "";
+    width: 17px; height: 17px; border-radius: 6px;
+    background: net == "F" ? #3f6fd8 : #b7410e;
+    border-width: 2px; border-color: Theme.rail;
+    Text { text: root.net; color: white; font-size: 9px; font-weight: 800; }
+}
+
+component ServerButton inherits Rectangle {
+    in property <ServerItem> s;
+    callback clicked;
+    callback menu;
+    width: 68px; height: 56px;
+    accessible-role: button;
+    accessible-label: s.name + (s.net == "F" ? ", Fluxer" : ", Stoat");
+    accessible-action-default => { root.clicked(); }
+    Rectangle { x: 0; width: s.selected || s.unread ? 4px : 0px; height: s.selected ? 34px : 9px; border-radius: 2px; background: Theme.text; }
+    Avatar { size: 46px; radius: s.selected ? 14px : 23px; source: s.icon; loaded: s.has-icon; initials: s.initials; opacity: s.offline ? 0.45 : 1; animate radius { duration: 120ms; } }
+    NetTag { x: 43px; y: 1px; net: s.net; }
+    Badge { x: 58px - self.width; y: 36px; count: s.mentions; }
+    t := TouchArea {
+        mouse-cursor: pointer; clicked => { root.clicked(); }
+        pointer-event(e) => { if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { root.menu(); } }
+    }
+}
+
+component ChannelRow inherits Rectangle {
+    in property <ChannelItem> c;
+    callback clicked;
+    callback menu;
+    height: c.kind == 10 ? 34px : c.kind == 20 ? 48px : c.kind == 30 ? 34px : 38px;
+    accessible-role: button;
+    accessible-label: c.name + (c.unread ? ", unread" : "");
+    accessible-action-default => { root.clicked(); }
+    t := TouchArea {
+        mouse-cursor: pointer; clicked => { root.clicked(); }
+        pointer-event(e) => { if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { root.menu(); } }
+    }
+    if c.kind == 10: HorizontalLayout {
+        padding-left: 12px; padding-top: 10px; spacing: 4px;
+        Icon { source: @image-url("icons/down.svg"); width: 12px; transform-rotation: c.closed ? -90deg : 0deg; }
+        Text { text: c.name; color: Theme.muted; font-size: Theme.small; font-weight: 700; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+    }
+    if c.kind != 10: Rectangle {
+        x: 8px; width: parent.width - 16px; height: parent.height - 2px; border-radius: 7px;
+        background: c.selected ? Theme.active : t.has-hover ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: c.kind == 30 ? 30px : c.kind == 4 ? 26px : 8px; padding-right: 8px; spacing: 8px;
+            if c.kind < 10: VerticalLayout { alignment: center; Icon {
+                source: c.kind == 1 ? @image-url("icons/volume.svg") : c.kind == 2 ? @image-url("icons/horn.svg") : c.kind == 3 ? @image-url("icons/forum.svg") : c.kind == 4 ? @image-url("icons/thread.svg") : c.kind == 5 ? @image-url("icons/link.svg") : c.kind == 6 ? @image-url("icons/stage.svg") : @image-url("icons/hash.svg");
+                width: 18px; height: 18px;
+            } }
+            if c.kind >= 20: VerticalLayout { alignment: center; Rectangle {
+                width: c.kind == 30 ? 26px : 36px; height: self.width; border-radius: self.width / 2;
+                border-width: c.speaking ? 2px : 0px; border-color: Theme.good;
+                Avatar { size: c.speaking ? parent.width - 5px : parent.width - 1px; source: c.avatar; loaded: c.has-avatar; initials: c.initials; presence: c.presence; }
+            } }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 1;
+                Text { text: c.name; color: c.selected || c.unread ? Theme.text : Theme.muted; font-size: Theme.body; font-weight: c.unread ? 700 : 500; overflow: elide; }
+                if c.note != "": Text { text: c.note; color: Theme.muted; font-size: Theme.small; overflow: elide; }
+            }
+            if c.live: VerticalLayout { alignment: center; Rectangle { height: 17px; border-radius: 4px; background: #c0353a; HorizontalLayout { padding-left: 5px; padding-right: 5px; Text { text: "LIVE"; color: white; font-size: 10px; font-weight: 800; vertical-alignment: center; } } } }
+            if c.muted: VerticalLayout { alignment: center; Icon { source: @image-url("icons/mic-off.svg"); width: 15px; height: 15px; } }
+            if c.deaf: VerticalLayout { alignment: center; Icon { source: @image-url("icons/ear-off.svg"); width: 15px; height: 15px; } }
+            VerticalLayout { alignment: center; Badge { count: c.mentions; } }
+        }
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <TileItem> p;
+    callback clicked;
+    callback watch;
+    border-radius: 12px; clip: true;
+    background: Theme.card;
+    TouchArea { clicked => { root.clicked(); } }
+    if p.has-pic: Image { source: p.pic; width: 100%; height: 100%; image-fit: contain; }
+    if !p.has-pic: Avatar { size: min(84px, root.height * 0.5); source: p.avatar; loaded: p.has-avatar; initials: p.initials; }
+    if p.live && !p.watching: Btn { y: root.height - 50px; height: 40px; width: min(180px, root.width - 20px); primary: true; text: "Watch screen"; clicked => { root.watch(); } }
+    Rectangle {
+        x: 8px; y: p.live && !p.watching ? 8px : root.height - 34px; height: 26px; width: min(root.width - 16px, nl.preferred-width); border-radius: 7px; background: #000000b0;
+        nl := HorizontalLayout {
+            padding-left: 8px; padding-right: 8px; spacing: 5px;
+            if p.muted: VerticalLayout { alignment: center; Icon { tint: white; source: @image-url("icons/mic-off.svg"); width: 13px; height: 13px; } }
+            if p.deaf: VerticalLayout { alignment: center; Icon { tint: white; source: @image-url("icons/ear-off.svg"); width: 13px; height: 13px; } }
+            Text { text: p.name; color: white; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+        }
+    }
+    Rectangle { border-radius: 12px; border-width: p.speaking ? 3px : 0px; border-color: Theme.good; }
+}
+
+export component App inherits Window {
+    title: "Rusty Lobby";
+    icon: @image-url("icons/app.svg");
+    background: Theme.rail;
+    preferred-width: 1180px; preferred-height: 760px;
+    min-width: 300px; min-height: 420px;
+    default-font-size: Theme.body;
+
+    in property <[ServerItem]> servers;
+    in property <[ChannelItem]> channels;
+    in property <[MsgItem]> messages;
+    in property <[PersonItem]> people;
+    in property <[TileItem]> tiles;
+    in property <[AccountItem]> accounts;
+    in property <[ThemeItem]> themes;
+    in property <[string]> seasons;
+    in property <[Chip]> chips;
+    in property <[string]> files;
+    in property <[EmojiItem]> emojis;
+    in property <[ApiItem]> apis;
+
+    in-out property <string> page: "add";
+    /// Phone layout: whether the chat covers the navigation.
+    in-out property <bool> chat-open;
+    in-out property <bool> show-people: true;
+    in property <string> side-title: "Messages";
+    in property <string> chan-title;
+    in property <string> chan-topic;
+    in property <int> chan-kind;
+    in property <string> composer-hint;
+    in property <string> context;
+    in property <string> typing;
+    in property <string> empty-text;
+    in property <bool> loading;
+    in property <bool> desktop: true;
+    in property <string> list-title;
+    in-out property <string> draft <=> comp.text;
+
+    in property <string> status;
+    in property <string> toast;
+    in property <string> me-name;
+    in property <image> me-avatar;
+    in property <bool> me-has-avatar;
+    in property <string> me-initials;
+    in property <int> me-presence;
+
+    in property <bool> in-call;
+    in property <string> call-name;
+    in property <string> call-state;
+    in property <bool> muted;
+    in property <bool> deaf;
+    in property <bool> sharing;
+    in property <string> big-id;
+    in property <image> big-pic;
+    in property <string> big-name;
+    in property <string> ring-name;
+    in property <string> ring-key;
+
+    // Sign-in
+    in-out property <int> add-net: 0;
+    in property <int> add-step: 0;
+    in property <string> add-code;
+    in property <string> add-note;
+    in property <bool> busy;
+
+    in property <string> menu-title;
+    in property <[MenuItem]> menu-items;
+    in-out property <bool> menu-open;
+    in property <string> form-title;
+    in property <string> form-note;
+    in property <string> form-button;
+    in property <bool> form-danger;
+    in-out property <[FormField]> form-fields;
+    in-out property <bool> form-open;
+    in-out property <bool> picker-open;
+
+    in property <bool> set-seasonal;
+    in property <bool> set-effects;
+    in property <string> set-season;
+    in property <string> season-now;
+    in property <bool> set-images;
+    in property <bool> set-notify;
+    in property <bool> set-noise;
+    in property <bool> set-echo;
+    in property <bool> set-gain;
+    in property <bool> set-audio;
+    in property <string> set-quality;
+    in property <string> set-mic;
+    in property <string> set-speaker;
+    in property <string> version;
+
+    in property <string> api-title;
+    in property <string> api-method;
+    in property <string> api-path;
+    in property <string> api-result;
+    in property <int> api-net;
+    in-out property <[FormField]> api-fields;
+    in property <int> api-count;
+
+    /// Every action, by name. Keeps the screens free of logic.
+    callback act(string, string, string);
+    callback message-menu(MsgItem);
+    callback pick-chip(Chip);
+    public function to-end() { list.to-end(); }
+    public function focus-composer() { comp.focus(); comp.cursor-end(); }
+
+    property <bool> wide: root.width >= 760px;
+    property <bool> roomy: root.width >= 1040px;
+    property <length> top-gap: root.safe-area-insets.top;
+    property <length> bottom-gap: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+    property <bool> show-nav: wide || !chat-open;
+
+    forward-focus: keys;
+    // A field that disappears takes the focus with it, and Back would then go nowhere.
+    changed page => { keys.focus(); }
+    changed chat-open => { keys.focus(); }
+    changed add-step => { keys.focus(); }
+    changed menu-open => { if !root.menu-open { keys.focus(); } }
+    changed form-open => { keys.focus(); }
+    changed picker-open => { keys.focus(); }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Back { root.act("go-back", "leave", ""); return accept; }
+            if e.text == Key.Escape { root.act("go-back", "", ""); return accept; }
+            reject
+        }
+
+    Rectangle {
+        y: root.top-gap; x: 0; width: 100%; height: parent.height - root.top-gap - root.bottom-gap;
+        clip: true;
+
+        // ---------------------------------------------------- navigation
+        if root.show-nav: Rectangle {
+            x: 0; width: root.wide ? 310px : parent.width; height: 100%;
+            HorizontalLayout {
+                Rectangle {
+                    width: 68px; background: Theme.rail;
+                    ScrollView {
+                        vertical-scrollbar-policy: always-off; horizontal-scrollbar-policy: always-off;
+                        VerticalLayout {
+                            padding-top: 8px; spacing: 6px; alignment: start;
+                            ServerButton { s: { name: "Messages", initials: "", selected: root.side-title == "Messages", net: "" }; clicked => { root.act("home", "", ""); }
+                                Icon { source: @image-url("icons/home.svg"); tint: Theme.text; width: 22px; height: 22px; }
+                            }
+                            for s in root.servers: ServerButton { s: s; clicked => { root.act("server", s.key, ""); } menu => { root.act("server-menu", s.key, ""); } }
+                            HorizontalLayout { alignment: center; IconButton { size: 46px; icon: @image-url("icons/plus.svg"); tint: Theme.good; fill: Theme.side; label: "Join or create a server"; clicked => { root.act("server-add", "", ""); } } }
+                            Rectangle { height: 8px; }
+                        }
+                    }
+                }
+                Rectangle {
+                    background: Theme.side; horizontal-stretch: 1;
+                    VerticalLayout {
+                        Rectangle {
+                            height: 52px;
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                            HorizontalLayout {
+                                padding-left: 16px; padding-right: 6px;
+                                Text { text: root.side-title; color: Theme.text; font-size: 16px * Theme.scale; font-weight: 700; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                VerticalLayout { alignment: center; IconButton { icon: root.side-title == "Messages" ? @image-url("icons/people.svg") : @image-url("icons/more.svg"); label: root.side-title == "Messages" ? "Friends" : "Server options"; clicked => { root.act(root.side-title == "Messages" ? "friends" : "server-menu", "", ""); } } }
+                            }
+                        }
+                        ScrollView {
+                            horizontal-scrollbar-policy: always-off; vertical-stretch: 1;
+                            VerticalLayout {
+                                padding-top: 6px; padding-bottom: 12px; alignment: start;
+                                for c in root.channels: ChannelRow { c: c; clicked => { root.act("channel", c.id, ""); } menu => { root.act("channel-menu", c.id, ""); } }
+                                if root.channels.length == 0: Text { text: "Nothing here yet"; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; height: 60px; vertical-alignment: center; }
+                            }
+                        }
+                        if root.in-call: Rectangle {
+                            height: 92px; background: Theme.card;
+                            TouchArea { mouse-cursor: pointer; clicked => { root.page = "call"; root.chat-open = true; } }
+                            VerticalLayout {
+                                padding: 8px; padding-left: 14px; spacing: 2px;
+                                Text { text: root.call-state; color: root.call-state == "Connected" ? Theme.good : Theme.warn; font-size: Theme.small; font-weight: 700; }
+                                Text { text: root.call-name; color: Theme.text; font-size: Theme.small; overflow: elide; }
+                                HorizontalLayout {
+                                    spacing: 6px; alignment: start;
+                                    IconButton { size: 38px; icon: root.muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg"); tint: root.muted ? Theme.danger : Theme.text; label: root.muted ? "Unmute" : "Mute"; clicked => { root.act("mute", "", ""); } }
+                                    IconButton { size: 38px; icon: root.deaf ? @image-url("icons/ear-off.svg") : @image-url("icons/ear.svg"); tint: root.deaf ? Theme.danger : Theme.text; label: root.deaf ? "Undeafen" : "Deafen"; clicked => { root.act("deafen", "", ""); } }
+                                    IconButton { size: 38px; icon: root.sharing ? @image-url("icons/screen-off.svg") : @image-url("icons/screen.svg"); tint: root.sharing ? Theme.good : Theme.text; label: root.sharing ? "Stop sharing" : "Share screen"; clicked => { root.act("share", "", ""); } }
+                                    IconButton { size: 38px; icon: @image-url("icons/hangup.svg"); tint: Theme.danger; label: "Leave call"; clicked => { root.act("leave", "", ""); } }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            height: 56px; background: Theme.card;
+                            HorizontalLayout {
+                                padding-left: 10px; padding-right: 6px; spacing: 9px;
+                                VerticalLayout { alignment: center; Avatar { size: 36px; behind: Theme.card; source: root.me-avatar; loaded: root.me-has-avatar; initials: root.me-initials; presence: root.me-presence; TouchArea { mouse-cursor: pointer; clicked => { root.act("status", "", ""); } } } }
+                                VerticalLayout {
+                                    alignment: center; horizontal-stretch: 1;
+                                    Text { text: root.me-name; color: Theme.text; font-size: Theme.body; font-weight: 600; overflow: elide; }
+                                    if root.status != "": Text { text: root.status; color: Theme.muted; font-size: Theme.small; overflow: elide; }
+                                }
+                                VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/cog.svg"); label: "Settings"; clicked => { root.page = "settings"; root.chat-open = true; } } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------- main area
+        Rectangle {
+            x: root.wide ? 310px : 0px; width: parent.width - self.x; height: 100%;
+            visible: root.wide || root.chat-open;
+            background: Theme.chat;
+
+            chat := HorizontalLayout {
+                visible: root.page == "chat";
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        height: 52px;
+                        visible: root.chan-title != "";
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                        HorizontalLayout {
+                            padding-left: root.wide ? 16px : 4px; padding-right: 6px; spacing: 4px;
+                            if !root.wide: VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/back.svg"); label: "Back to channels"; clicked => { root.chat-open = false; } } }
+                            VerticalLayout {
+                                alignment: center; horizontal-stretch: 1;
+                                Text { text: root.chan-title; color: Theme.text; font-size: 16px * Theme.scale; font-weight: 700; overflow: elide; }
+                                if root.chan-topic != "": Text { text: root.chan-topic; color: Theme.muted; font-size: Theme.small; overflow: elide; }
+                            }
+                            if root.chan-kind == 1 || root.chan-kind == 6 || root.chan-kind == 20: VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/call.svg"); label: "Join voice"; clicked => { root.act("call", "", ""); } } }
+                            VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/search.svg"); label: "Search this channel"; clicked => { root.act("search", "", ""); } } }
+                            if root.width > 460px: VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/pin.svg"); label: "Pinned messages"; clicked => { root.act("pins", "", ""); } } }
+                            VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/people.svg"); label: "People"; tint: root.show-people && root.roomy ? Theme.text : Theme.muted; clicked => { if root.roomy { root.show-people = !root.show-people; } else { root.page = "people"; } } } }
+                            VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/more.svg"); label: "Channel options"; clicked => { root.act("channel-menu", "", ""); } } }
+                        }
+                    }
+                    if root.list-title != "": Rectangle {
+                        height: 40px; background: Theme.card;
+                        HorizontalLayout { padding-left: 16px; padding-right: 4px; Text { text: root.list-title; color: Theme.text; font-size: Theme.body; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; } IconButton { icon: @image-url("icons/close.svg"); label: "Close results"; clicked => { root.act("close-list", "", ""); } } }
+                    }
+                    list := MessageList {
+                        vertical-stretch: 1;
+                        span: root.width - (root.wide ? 310px : 0px) - (root.roomy && root.show-people && root.chan-title != "" ? 236px : 0px);
+                        items: root.messages; loading: root.loading; empty: root.empty-text; anchored: root.list-title == "";
+                        menu(m) => { root.message-menu(m); }
+                        profile(u) => { root.act("profile", u, ""); }
+                        link(l) => { root.act("link", l, ""); }
+                        react(m, k) => { root.act("react", m, k); }
+                        vote(m, a) => { root.act("vote", m, a); }
+                        thread(t) => { root.act("channel", t, ""); }
+                        older => { root.act("older", "", ""); }
+                    }
+                    Rectangle { height: 20px; Text { x: 16px; width: parent.width - 32px; text: root.typing; color: Theme.muted; font-size: Theme.small; overflow: elide; } }
+                    comp := Composer {
+                        visible: root.composer-hint != "" && root.list-title == "";
+                        height: self.visible ? self.preferred-height : 0px;
+                        hint: root.composer-hint; context: root.context; files: root.files; chips: root.chips; enter-sends: root.desktop;
+                        send => { root.act("send", self.text, ""); }
+                        attach => { root.act("attach", "", ""); }
+                        emoji => { root.act("emoji", "", ""); }
+                        cancel-context => { root.act("cancel-context", "", ""); }
+                        drop-file(i) => { root.act("drop-file", i, ""); }
+                        typed(t) => { root.act("typed", t, ""); }
+                        pick(c) => { root.pick-chip(c); }
+                    }
+                }
+                if root.roomy && root.show-people && root.chan-title != "": Rectangle {
+                    width: 236px; background: Theme.side;
+                    ScrollView { horizontal-scrollbar-policy: always-off; VerticalLayout { padding: 8px; alignment: start; for p in root.people: PersonRow { p: p; clicked => { root.act("profile", p.id, ""); } } } }
+                }
+            }
+
+            if root.page == "people": VerticalLayout {
+                Header { title: "People"; back => { root.page = "chat"; } }
+                ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; VerticalLayout { padding: 8px; alignment: start; for p in root.people: PersonRow { p: p; clicked => { root.act("profile", p.id, ""); } } } }
+            }
+
+            if root.page == "friends": VerticalLayout {
+                Header { title: "Friends"; back => { root.act("back", "", ""); } }
+                HorizontalLayout { padding: 12px; padding-top: 0px; spacing: 8px;
+                    ff := Field { hint: "Add a friend by username"; horizontal-stretch: 1; accepted => { root.act("friend-add", self.value, ""); } }
+                    Btn { text: "Add"; primary: true; clicked => { root.act("friend-add", ff.value, ""); } }
+                }
+                ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; VerticalLayout { padding: 8px; alignment: start;
+                    for p in root.people: PersonRow { p: p; clicked => { root.act("dm", p.id, ""); } act(n) => { root.act(n == 1 ? "friend-yes" : "friend-no", p.id, ""); } }
+                    if root.people.length == 0: Text { text: "Friends from both networks show up here."; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; height: 80px; vertical-alignment: center; wrap: word-wrap; }
+                } }
+            }
+
+            if root.page == "call": VerticalLayout {
+                Header { title: root.call-name; back => { root.act("back", "", ""); } }
+                if root.big-id != "": Rectangle {
+                    vertical-stretch: 1; background: black;
+                    Image { source: root.big-pic; width: 100%; height: 100%; image-fit: contain; }
+                    HorizontalLayout { x: parent.width - 94px; y: 8px; width: 86px; height: 40px; spacing: 6px;
+                        IconButton { icon: @image-url("icons/expand.svg"); fill: #000000a0; tint: white; label: "Full screen"; clicked => { root.act("fullscreen", "", ""); } }
+                        IconButton { icon: @image-url("icons/close.svg"); fill: #000000a0; tint: white; label: "Back to everyone"; clicked => { root.act("unwatch", root.big-id, ""); } }
+                    }
+                }
+                if root.big-id == "": grid := Rectangle {
+                    vertical-stretch: 1; clip: true;
+                    property <int> cols: self.width < 520px ? (root.tiles.length > 2 ? 2 : 1) : root.tiles.length <= 1 ? 1 : root.tiles.length <= 4 ? 2 : 3;
+                    property <int> rows: max(1, ceil(root.tiles.length / cols));
+                    property <length> tw: (self.width - 12px) / cols;
+                    property <length> th: max(110px, min((self.height - 12px) / rows, tw * 0.75));
+                    Flickable {
+                        content-height: max(self.height, grid.rows * grid.th + 12px);
+                        for p[i] in root.tiles: Tile {
+                            p: p;
+                            x: 6px + mod(i, grid.cols) * grid.tw + 4px; y: 6px + floor(i / grid.cols) * grid.th + 4px;
+                            width: grid.tw - 8px; height: grid.th - 8px;
+                            clicked => { root.act("tile", p.id, p.feed); }
+                            watch => { root.act("watch", p.id, ""); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding: 14px; spacing: 12px; alignment: center;
+                    IconButton { size: 52px; fill: Theme.card; icon: root.muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg"); tint: root.muted ? Theme.danger : Theme.text; label: root.muted ? "Unmute" : "Mute"; clicked => { root.act("mute", "", ""); } }
+                    IconButton { size: 52px; fill: Theme.card; icon: root.deaf ? @image-url("icons/ear-off.svg") : @image-url("icons/ear.svg"); tint: root.deaf ? Theme.danger : Theme.text; label: root.deaf ? "Undeafen" : "Deafen"; clicked => { root.act("deafen", "", ""); } }
+                    IconButton { size: 52px; fill: Theme.card; icon: root.sharing ? @image-url("icons/screen-off.svg") : @image-url("icons/screen.svg"); tint: root.sharing ? Theme.good : Theme.text; label: root.sharing ? "Stop sharing" : "Share screen"; clicked => { root.act("share", "", ""); } }
+                    IconButton { size: 52px; fill: #c0353a; icon: @image-url("icons/hangup.svg"); tint: white; label: "Leave call"; clicked => { root.act("leave", "", ""); } }
+                }
+            }
+
+            if root.page == "add": Rectangle {
+                IconButton { x: 6px; y: 6px; visible: root.accounts.length > 0; icon: @image-url("icons/back.svg"); label: "Back"; clicked => { root.act("back", "", ""); } }
+                ScrollView {
+                    y: 46px; height: parent.height - 46px; horizontal-scrollbar-policy: always-off;
+                    HorizontalLayout { alignment: center; VerticalLayout {
+                        width: min(root.width - 40px, 380px); alignment: start; spacing: 14px; padding-bottom: 30px;
+                        HorizontalLayout { alignment: center; Image { source: @image-url("icons/app.svg"); width: 72px; height: 72px; } }
+                        Text { text: "Rusty Lobby"; color: Theme.text; font-size: 26px; font-weight: 800; horizontal-alignment: center; }
+                        Text { text: root.accounts.length == 0 ? "Fluxer and Stoat in one place. Sign in to either, or both." : "Add another account."; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
+                        HorizontalLayout { spacing: 8px;
+                            Btn { text: "Fluxer"; primary: root.add-net == 0; horizontal-stretch: 1; clicked => { root.add-net = 0; root.act("add-reset", "", ""); } }
+                            Btn { text: "Stoat"; primary: root.add-net == 1; horizontal-stretch: 1; clicked => { root.add-net = 1; root.act("add-reset", "", ""); } }
+                        }
+                        if root.add-step == 0: VerticalLayout {
+                            spacing: 12px;
+                            if root.add-net == 0: VerticalLayout { spacing: 6px;
+                                Btn { text: "Approve on another device"; primary: true; enabled: !root.busy; clicked => { root.act("handoff", host.value, ""); } }
+                                Text { text: "Shows a code to enter in Fluxer where you're already signed in. Your password never touches this app."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; horizontal-alignment: center; }
+                                Text { text: "or use your password"; color: Theme.muted; font-size: Theme.small; horizontal-alignment: center; height: 26px; vertical-alignment: bottom; }
+                            }
+                            em := Field { label: root.add-net == 0 ? "Email or username" : "Email"; accepted => { pw.focus(); } }
+                            pw := Field { label: "Password"; secret: true; accepted => { root.act("login", em.value, self.value); } }
+                            host := Field { label: "Own server (optional)"; hint: root.add-net == 0 ? "chat.example.com" : "stoat.example.com"; edited(t) => { root.act("host", t, ""); } }
+                            Btn { text: root.busy ? "Signing in…" : "Sign in"; primary: root.add-net == 1; enabled: !root.busy; clicked => { root.act("login", em.value, pw.value); pw.value = ""; } }
+                        }
+                        if root.add-step == 1: VerticalLayout {
+                            spacing: 12px;
+                            cf := Field { label: "Code from your authenticator app"; accepted => { root.act("login-code", self.value, ""); } }
+                            Btn { text: root.busy ? "Checking…" : "Continue"; primary: true; enabled: !root.busy; clicked => { root.act("login-code", cf.value, ""); } }
+                            Btn { text: "Start again"; clicked => { root.act("add-reset", "", ""); } }
+                        }
+                        if root.add-step == 2: VerticalLayout {
+                            spacing: 12px;
+                            Text { text: "Check your email"; color: Theme.text; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
+                            Text { text: "Fluxer sent a link because this is a new place to sign in from. Open it and this screen carries on by itself."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+                            Btn { text: "Start again"; clicked => { root.act("add-reset", "", ""); } }
+                        }
+                        if root.add-step == 3: VerticalLayout {
+                            spacing: 12px;
+                            Text { text: "Enter this code in Fluxer on a device that's signed in"; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+                            Rectangle { height: 64px; border-radius: 10px; background: Theme.card; Text { text: root.add-code; color: Theme.text; font-size: 26px; font-weight: 800; letter-spacing: 2px; } }
+                            Btn { text: "Copy code"; clicked => { root.act("copy", root.add-code, ""); } }
+                            Btn { text: "Start again"; clicked => { root.act("add-reset", "", ""); } }
+                        }
+                        if root.add-note != "": Text { text: root.add-note; color: Theme.danger; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+                    } }
+                }
+            }
+
+            if root.page == "settings": VerticalLayout {
+                Header { title: "Settings"; back => { root.act("back", "", ""); } }
+                ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; HorizontalLayout { alignment: center; sv := VerticalLayout {
+                    width: min(root.wide ? root.width - 350px : root.width - 32px, 620px); alignment: start; spacing: 10px; padding-bottom: 40px;
+                    Section { text: "Accounts"; }
+                    for a in root.accounts: Rectangle { height: 56px; border-radius: 10px; background: Theme.card; HorizontalLayout { padding: 8px; padding-left: 14px; spacing: 8px;
+                        VerticalLayout { alignment: center; horizontal-stretch: 1; Text { text: a.name; color: Theme.text; font-size: Theme.body; font-weight: 600; overflow: elide; } Text { text: a.net + a.note; color: Theme.muted; font-size: Theme.small; overflow: elide; } }
+                        Btn { text: "Edit"; clicked => { root.act("account-edit", a.id, ""); } }
+                        Btn { text: "Sign out"; clicked => { root.act("sign-out", a.id, ""); } }
+                    } }
+                    Btn { text: "Add an account"; primary: true; clicked => { root.act("add-reset", "", ""); root.page = "add"; } }
+
+                    Rectangle { height: 8px; }
+                    Section { text: "Theme"; }
+                    Rectangle {
+                        property <int> per: max(2, floor(sv.width / 120px));
+                        property <length> tw: sv.width / per;
+                        height: ceil(root.themes.length / per) * 84px;
+                        for t[i] in root.themes: Rectangle {
+                            x: mod(i, parent.per) * parent.tw + 3px; y: floor(i / parent.per) * 84px; width: parent.tw - 6px; height: 78px; border-radius: 10px; clip: true; background: t.b;
+                            border-width: t.selected ? 3px : 1px; border-color: t.selected ? Theme.accent : Theme.line;
+                            accessible-role: button; accessible-label: t.name + " theme"; accessible-action-default => { root.act("theme", t.id, ""); }
+                            Rectangle { x: 0; width: 24%; background: t.a; }
+                            Rectangle { x: parent.width * 0.34; y: 14px; width: 50%; height: 8px; border-radius: 4px; background: t.text; opacity: 0.8; }
+                            Rectangle { x: parent.width * 0.34; y: 28px; width: 30%; height: 14px; border-radius: 5px; background: t.c; }
+                            Text { x: parent.width * 0.34; y: 50px; width: 62%; text: t.name; color: t.text; font-size: 13px; font-weight: 600; overflow: elide; }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.act("theme", t.id, ""); } }
+                        }
+                    }
+                    Toggle { label: "Seasonal looks"; note: root.set-seasonal ? "Now: " + root.season-now + ". Changes by itself through the year." : "Off. Your theme stays the same all year."; on: root.set-seasonal; toggled(b) => { root.act("set", "seasonal", b ? "1" : ""); } }
+                    if root.set-seasonal: Toggle { label: "Seasonal animation"; note: "Snow, petals and the like for a few seconds when the app opens."; on: root.set-effects; toggled(b) => { root.act("set", "effects", b ? "1" : ""); } }
+                    if root.set-seasonal: HorizontalLayout { Text { text: "Season"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-season; clicked => { root.act("season-menu", "", ""); } } }
+                    HorizontalLayout { spacing: 8px; Text { text: "Text size"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: "−"; clicked => { root.act("set", "scale", "-"); } } Btn { text: "+"; clicked => { root.act("set", "scale", "+"); } } }
+
+                    Rectangle { height: 8px; }
+                    Section { text: "Chat"; }
+                    Toggle { label: "Load pictures"; note: "Turn off to save data."; on: root.set-images; toggled(b) => { root.act("set", "images", b ? "1" : ""); } }
+                    Toggle { label: "Notifications"; note: "For direct messages and mentions while the app is running."; on: root.set-notify; toggled(b) => { root.act("set", "notify", b ? "1" : ""); } }
+
+                    Rectangle { height: 8px; }
+                    Section { text: "Voice and screen sharing"; }
+                    if root.desktop: HorizontalLayout { Text { text: "Microphone"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-mic; max-width: 260px; clicked => { root.act("mic-menu", "", ""); } } }
+                    if root.desktop: HorizontalLayout { Text { text: "Speakers"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-speaker; max-width: 260px; clicked => { root.act("speaker-menu", "", ""); } } }
+                    Toggle { label: "Noise suppression"; on: root.set-noise; toggled(b) => { root.act("set", "noise", b ? "1" : ""); } }
+                    Toggle { label: "Echo cancellation"; on: root.set-echo; toggled(b) => { root.act("set", "echo", b ? "1" : ""); } }
+                    Toggle { label: "Even out my volume"; on: root.set-gain; toggled(b) => { root.act("set", "gain", b ? "1" : ""); } }
+                    HorizontalLayout { Text { text: "Screen quality"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-quality; clicked => { root.act("quality-menu", "", ""); } } }
+                    Toggle { label: "Share sound with the screen"; note: "Works on Android and Windows. Leaves the call itself out, so nobody hears an echo."; on: root.set-audio; toggled(b) => { root.act("set", "audio", b ? "1" : ""); } }
+                    Text { text: "Voice settings apply the next time you join."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+
+                    Rectangle { height: 8px; }
+                    Section { text: "Everything else"; }
+                    Text { text: "The API console reaches every request Fluxer and Stoat offer, including the ones without a screen of their own."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+                    Btn { text: "Open the API console"; clicked => { root.act("console", "", ""); } }
+                    Rectangle { height: 8px; }
+                    Section { text: "About"; }
+                    Text { text: "Rusty Lobby " + root.version + ". An independent client, not made or endorsed by Fluxer or Stoat."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+                    HorizontalLayout { alignment: start; Rectangle { width: 180px; height: 100px; border-radius: 10px; background: #2b2d31; AboutSlint { width: 160px; } } }
+                } } }
+            }
+
+            if root.page == "console": VerticalLayout {
+                Header { title: "API console"; back => { root.act("back-settings", "", ""); } }
+                if root.api-path == "": VerticalLayout {
+                    vertical-stretch: 1; padding: 12px; padding-top: 0px; spacing: 8px;
+                    HorizontalLayout { spacing: 8px; Btn { text: "Fluxer"; primary: root.api-net == 0; horizontal-stretch: 1; clicked => { root.act("api-net", "0", ""); } } Btn { text: "Stoat"; primary: root.api-net == 1; horizontal-stretch: 1; clicked => { root.act("api-net", "1", ""); } } }
+                    Field { hint: "Search " + root.api-count + " requests"; edited(t) => { root.act("api-search", t, ""); } }
+                    ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; VerticalLayout { alignment: start; spacing: 2px;
+                        for a in root.apis: Rectangle { height: 50px; border-radius: 8px; background: at.has-hover ? Theme.hover : transparent;
+                            at := TouchArea { mouse-cursor: pointer; clicked => { root.act("api-open", a.index, ""); } }
+                            HorizontalLayout { padding-left: 8px; padding-right: 8px; spacing: 10px;
+                                Text { width: 56px; text: a.method; color: a.method == "GET" ? Theme.good : a.method == "DELETE" ? Theme.danger : Theme.warn; font-size: 11.5px; font-weight: 800; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; horizontal-stretch: 1; Text { text: a.title; color: Theme.text; font-size: Theme.body; overflow: elide; } Text { text: a.path; color: Theme.muted; font-size: Theme.small; overflow: elide; } }
+                            } }
+                    } }
+                }
+                if root.api-path != "": ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; VerticalLayout {
+                    padding: 16px; padding-top: 4px; spacing: 10px; alignment: start;
+                    Section { text: root.api-title; }
+                    Text { text: root.api-method + " " + root.api-path; color: Theme.muted; font-size: Theme.small; wrap: char-wrap; }
+                    for f[i] in root.api-fields: Field { label: f.label; hint: f.hint; value: f.value; secret: f.secret; edited(t) => { root.api-fields[i].value = t; } }
+                    HorizontalLayout { spacing: 8px; Btn { text: "Back to the list"; horizontal-stretch: 1; clicked => { root.act("api-close", "", ""); } } Btn { text: root.busy ? "Sending…" : "Send"; primary: root.api-method != "DELETE"; danger: root.api-method == "DELETE"; enabled: !root.busy; horizontal-stretch: 1; clicked => { root.act("api-send", "", ""); } } }
+                    if root.api-result != "": Rectangle { border-radius: 8px; background: Theme.card; VerticalLayout { padding: 12px; spacing: 8px; TextInput { text: root.api-result; read-only: true; single-line: false; wrap: char-wrap; color: Theme.text; font-family: "monospace"; font-size: Theme.small; } } }
+                    if root.api-result != "": Btn { text: "Copy the answer"; clicked => { root.act("copy", root.api-result, ""); } }
+                } }
+            }
+        }
+    }
+
+    Particles { }
+
+    // ---------------------------------------------------- overlays
+    if root.ring-name != "": Rectangle {
+        y: root.top-gap + 12px; width: min(root.width - 24px, 380px); height: 74px; border-radius: 14px; background: Theme.card; border-width: 1px; border-color: Theme.good; drop-shadow-blur: 18px; drop-shadow-color: #00000080;
+        HorizontalLayout { padding: 12px; padding-left: 16px; spacing: 10px;
+            VerticalLayout { alignment: center; horizontal-stretch: 1; Text { text: root.ring-name; color: Theme.text; font-size: Theme.body; font-weight: 700; overflow: elide; } Text { text: "Incoming call"; color: Theme.muted; font-size: Theme.small; } }
+            VerticalLayout { alignment: center; IconButton { size: 46px; fill: #c0353a; tint: white; icon: @image-url("icons/hangup.svg"); label: "Decline"; clicked => { root.act("ring-no", root.ring-key, ""); } } }
+            VerticalLayout { alignment: center; IconButton { size: 46px; fill: #1c7f45; tint: white; icon: @image-url("icons/call.svg"); label: "Answer"; clicked => { root.act("ring-yes", root.ring-key, ""); } } }
+        }
+    }
+
+    if root.picker-open: Rectangle {
+        background: #00000099;
+        TouchArea { clicked => { root.picker-open = false; } }
+        Rectangle {
+            y: root.height - self.height - root.bottom-gap; width: min(root.width, 460px); height: min(root.height * 0.62, 460px); background: Theme.side; border-radius: 14px;
+            TouchArea { }
+            VerticalLayout { padding: 12px; spacing: 10px;
+                Field { hint: "Search emoji"; edited(t) => { root.act("emoji-search", t, ""); } }
+                eg := Rectangle { vertical-stretch: 1; clip: true;
+                    property <int> per: max(6, floor(self.width / 46px));
+                    property <length> cw: self.width / per;
+                    Flickable { content-height: ceil(root.emojis.length / eg.per) * 44px;
+                        for e[i] in root.emojis: Rectangle {
+                            x: mod(i, eg.per) * eg.cw; y: floor(i / eg.per) * 44px; width: eg.cw; height: 44px; border-radius: 8px; background: et.has-hover ? Theme.hover : transparent;
+                            accessible-role: button; accessible-label: e.name;
+                            if e.has-pic: Image { source: e.pic; width: 28px; height: 28px; image-fit: contain; }
+                            if !e.has-pic: Text { text: e.text; font-size: e.text.character-count > 4 ? 10px : 25px; color: Theme.text; width: 100%; horizontal-alignment: center; overflow: elide; }
+                            et := TouchArea { mouse-cursor: pointer; clicked => { root.act("emoji-pick", e.insert, ""); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.menu-open: Rectangle {
+        background: #00000099;
+        TouchArea { clicked => { root.menu-open = false; } }
+        Rectangle {
+            y: root.wide ? (root.height - self.height) / 2 : root.height - self.height - root.bottom-gap;
+            width: root.wide ? 360px : root.width; height: min(root.height * 0.75, ml.preferred-height + 24px); background: Theme.side; border-radius: 14px; clip: true;
+            TouchArea { }
+            Flickable { y: 12px; height: parent.height - 24px; content-height: ml.preferred-height;
+                ml := VerticalLayout { width: parent.width; padding-left: 10px; padding-right: 10px;
+                    if root.menu-title != "": Text { text: root.menu-title; color: Theme.muted; font-size: Theme.small; font-weight: 600; height: 30px; vertical-alignment: center; overflow: elide; }
+                    for m in root.menu-items: Rectangle { height: 46px; border-radius: 8px; background: mt.has-hover ? Theme.hover : transparent;
+                        accessible-role: button; accessible-label: m.label; accessible-action-default => { mt.clicked(); }
+                        Text { x: 12px; width: parent.width - 24px; text: m.label; color: m.danger ? Theme.danger : Theme.text; font-size: Theme.body; overflow: elide; }
+                        mt := TouchArea { mouse-cursor: pointer; clicked => { root.menu-open = false; root.act("menu", m.id, ""); } }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.form-open: Rectangle {
+        background: #00000099;
+        TouchArea { }
+        Rectangle {
+            y: max(root.top-gap + 12px, (root.height - root.bottom-gap - self.height) / 2);
+            width: min(root.width - 24px, 420px); height: fl.preferred-height; background: Theme.side; border-radius: 14px;
+            fl := VerticalLayout { padding: 18px; spacing: 12px;
+                Text { text: root.form-title; color: Theme.text; font-size: 18px * Theme.scale; font-weight: 700; wrap: word-wrap; }
+                if root.form-note != "": Text { text: root.form-note; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
+                for f[i] in root.form-fields: Field { label: f.label; hint: f.hint; value: f.value; secret: f.secret; edited(t) => { root.form-fields[i].value = t; } accepted => { root.act("form", "", ""); } }
+                HorizontalLayout { spacing: 8px; Btn { text: "Cancel"; horizontal-stretch: 1; clicked => { root.form-open = false; } } if root.form-button != "": Btn { text: root.form-button; primary: !root.form-danger; danger: root.form-danger; horizontal-stretch: 1; clicked => { root.act("form", "", ""); } } }
+            }
+        }
+    }
+
+    if root.toast != "": Rectangle {
+        y: root.height - root.bottom-gap - self.height - 84px; width: min(root.width - 32px, tt.preferred-width + 32px); height: tt.preferred-height + 22px; border-radius: 10px; background: Theme.card; border-width: 1px; border-color: Theme.line; drop-shadow-blur: 14px; drop-shadow-color: #00000070;
+        tt := Text { width: min(root.width - 64px, self.preferred-width); text: root.toast; color: Theme.text; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+        TouchArea { clicked => { root.act("toast-close", "", ""); } }
+    }
+    }
+}

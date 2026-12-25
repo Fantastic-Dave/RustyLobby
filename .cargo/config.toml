@@ -1,0 +1,3 @@
+# WebRTC for Windows is built against the static C runtime, and everything has to match it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

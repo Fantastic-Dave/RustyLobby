@@ -1,0 +1,136 @@
+//! Android's side: the Java in `android/` owns system dialogs, the call service and screen capture,
+//! and this file is the bridge to it.
+
+use crate::app::{self, App};
+use jni::{objects::{GlobalRef, JByteArray, JByteBuffer, JClass, JObject, JShortArray, JString, JValue}, sys::{jboolean, jint}, JNIEnv, JavaVM};
+use rl_core::FilePart;
+use std::{cell::RefCell, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, OnceLock}};
+
+static VM: OnceLock<JavaVM> = OnceLock::new();
+static ACTIVITY: std::sync::Mutex<Option<GlobalRef>> = std::sync::Mutex::new(None);
+static DATA: OnceLock<PathBuf> = OnceLock::new();
+static VISIBLE: AtomicBool = AtomicBool::new(true);
+
+type Then = Box<dyn FnOnce(&mut App, bool)>;
+thread_local! {
+    static MIC: RefCell<Option<Then>> = const { RefCell::new(None) };
+    static SHARE: RefCell<Option<Then>> = const { RefCell::new(None) };
+}
+
+#[no_mangle]
+fn android_main(a: slint::android::AndroidApp) {
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("RustyLobby"));
+    let _ = DATA.set(a.internal_data_path().unwrap_or_default());
+    if let Err(e) = slint::android::init(a) { return log::error!("no window: {e}") }
+    if let Err(e) = app::run() { log::error!("{e}") }
+}
+
+fn call(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<()>) {
+    let (Some(vm), Some(act)) = (VM.get(), ACTIVITY.lock().unwrap().clone()) else { return };
+    let Ok(mut env) = vm.attach_current_thread_permanently() else { return };
+    let r = env.with_local_frame(16, |env| f(env, act.as_obj()));
+    if let Err(e) = r {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+        log::error!("java: {e}");
+    }
+}
+
+fn simple(name: &str) {
+    call(|e, a| e.call_method(a, name, "()V", &[]).map(drop));
+}
+
+fn text(name: &str, s: &[&str]) {
+    call(|e, a| {
+        let v: Vec<JString> = s.iter().map(|s| e.new_string(s)).collect::<Result<_, _>>()?;
+        let args: Vec<JValue> = v.iter().map(|s| JValue::Object(s)).collect();
+        e.call_method(a, name, format!("({})V", "Ljava/lang/String;".repeat(s.len())), &args).map(drop)
+    });
+}
+
+pub fn data_dir() -> PathBuf { DATA.get().cloned().unwrap_or_default() }
+pub fn open_url(u: &str) { text("openUrl", &[u]) }
+pub fn copy(t: &str) { text("copy", &[t]) }
+pub fn notify(t: &str, b: &str) { if !visible() { text("notifyMessage", &[t, b]) } }
+pub fn pick_files() { simple("pickFiles") }
+pub fn call_started(_: &str) { simple("callStarted") }
+pub fn call_ended() { simple("callEnded") }
+pub fn share_stopped() { simple("stopShare") }
+pub fn background() { simple("toBackground") }
+pub fn visible() -> bool { VISIBLE.load(Ordering::Relaxed) }
+
+pub fn with_mic(then: impl FnOnce(&mut App, bool) + 'static) {
+    MIC.with_borrow_mut(|m| *m = Some(Box::new(then)));
+    simple("askMic");
+}
+
+pub fn before_share(then: impl FnOnce(&mut App, bool) + 'static) {
+    SHARE.with_borrow_mut(|m| *m = Some(Box::new(then)));
+    app::later(|a| {
+        let s = &a.store.data;
+        let (h, fps, audio) = (s.share_height as jint, s.share_fps as jint, s.share_audio as jboolean);
+        call(move |e, act| e.call_method(act, "startShare", "(IIZ)V", &[JValue::Int(h), JValue::Int(fps), JValue::Bool(audio)]).map(drop));
+    });
+}
+
+/// From `onCreate`, on Java's main thread: WebRTC can only find its Java classes from there.
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_MainActivity_nativeInit(env: JNIEnv, act: JObject, context: JObject) {
+    let Ok(vm) = env.get_java_vm() else { return };
+    if !livekit::webrtc::android::initialize_android_context(&vm, &context) { log::error!("voice isn't available on this phone") }
+    // A new activity replaces the old one after rotation or a restart.
+    *ACTIVITY.lock().unwrap() = env.new_global_ref(act).ok();
+    let _ = VM.set(vm);
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_MainActivity_nativeVisible(_: JNIEnv, _: JClass, on: jboolean) {
+    VISIBLE.store(on != 0, Ordering::Relaxed);
+    if on != 0 { app::post(|a| a.came_back()) }
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_MainActivity_nativeMic(_: JNIEnv, _: JClass, ok: jboolean) {
+    app::post(move |a| if let Some(f) = MIC.with_borrow_mut(Option::take) { f(a, ok != 0) });
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_MainActivity_nativeShare(_: JNIEnv, _: JClass, ok: jboolean) {
+    app::post(move |a| if let Some(f) = SHARE.with_borrow_mut(Option::take) { f(a, ok != 0) });
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_MainActivity_nativeFile(mut env: JNIEnv, _: JClass, name: JString, mime: JString, data: JByteArray) {
+    let (Ok(name), Ok(mime), Ok(data)) = (env.get_string(&name).map(String::from), env.get_string(&mime).map(String::from), env.convert_byte_array(&data)) else { return };
+    app::post(move |a| a.add_files(vec![FilePart { name, mime, data }]));
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_MainActivity_nativeProblem(mut env: JNIEnv, _: JClass, m: JString) {
+    if let Ok(m) = env.get_string(&m).map(String::from) { app::post(move |a| a.toast(&m)) }
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_CallService_nativeFrame(env: JNIEnv, _: JClass, buf: JByteBuffer, stride: jint, w: jint, h: jint) {
+    let (Ok(p), Ok(n)) = (env.get_direct_buffer_address(&buf), env.get_direct_buffer_capacity(&buf)) else { return };
+    if p.is_null() || stride <= 0 || w <= 0 || h <= 0 { return }
+    // SAFETY: Java holds the image open until this returns, and `n` is its real size.
+    let data = unsafe { std::slice::from_raw_parts(p, n) };
+    rl_voice::android::video(data, stride as u32, w as u32, h as u32);
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_CallService_nativeAudio(env: JNIEnv, _: JClass, data: JShortArray, n: jint) {
+    let mut v = vec![0i16; n.max(0) as usize];
+    if env.get_short_array_region(&data, 0, &mut v).is_ok() { rl_voice::android::audio(&v) }
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_CallService_nativeShareEnded(_: JNIEnv, _: JClass) {
+    rl_voice::android::ended();
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_CallService_nativeHangUp(_: JNIEnv, _: JClass) {
+    app::post(|a| a.end_call());
+}

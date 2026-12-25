@@ -1,0 +1,24 @@
+[package]
+name = "rl-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+livekit = { version = "0.15", features = ["rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+log = "0.4"
+
+# Wayland's screen picker answers over D-Bus, which needs a GLib loop.
+[target.'cfg(target_os = "linux")'.dependencies]
+livekit = { version = "0.15", features = ["rustls-tls-webpki-roots", "glib-main-loop"] }
+glib = "0.21"
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.22"
+
+[dev-dependencies]
+livekit-api = { version = "0.5", default-features = false, features = ["access-token"] }
+tokio = { version = "1", features = ["full"] }
+env_logger = "0.11"

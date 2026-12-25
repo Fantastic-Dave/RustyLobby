@@ -1,0 +1,31 @@
+plugins { id "com.android.application" }
+
+def keyFile = System.getenv("RL_KEYSTORE")
+
+android {
+    namespace "app.rustylobby"
+    compileSdk 35
+    defaultConfig {
+        applicationId "app.rustylobby"
+        minSdk 26
+        targetSdk 35
+        versionCode((System.getenv("RL_VERSION_CODE") ?: "1") as int)
+        versionName(System.getenv("RL_VERSION") ?: "0.1.0")
+    }
+    signingConfigs {
+        if (keyFile) release { storeFile file(keyFile); storePassword System.getenv("RL_KEYSTORE_PASSWORD"); keyAlias System.getenv("RL_KEY_ALIAS"); keyPassword System.getenv("RL_KEYSTORE_PASSWORD") }
+    }
+    buildTypes {
+        // Rust calls these classes by name, so nothing may rename or drop them.
+        release { minifyEnabled false; signingConfig(keyFile ? signingConfigs.release : signingConfigs.debug) }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    // One APK per kind of phone keeps downloads small.
+    splits { abi { enable true; reset(); include "arm64-v8a", "x86_64"; universalApk false } }
+    lint { checkReleaseBuilds false }
+}
+
+dependencies {
+    // WebRTC's Java half, copied from the Rust build by CI.
+    implementation files("libs/libwebrtc.jar")
+}
