@@ -60,6 +60,19 @@ jobs:
         with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release --locked -p rusty-lobby --bin rusty-lobby
+      - name: Keep a secret in the real Credential Manager
+        run: cargo test --release --locked -p rusty-lobby --lib -- --ignored system_keys
+      - name: It opens a window and stays up
+        shell: pwsh
+        run: |
+          $p = Start-Process target\release\rusty-lobby.exe -PassThru -RedirectStandardError err.txt
+          Start-Sleep 15
+          Get-Content err.txt
+          if ($p.HasExited) { throw "it closed with code $($p.ExitCode)" }
+          $p.Refresh()
+          "window: '$($p.MainWindowTitle)', answering: $($p.Responding), memory: $([int]($p.WorkingSet64 / 1MB)) MB, CPU: $($p.TotalProcessorTime.TotalSeconds) s"
+          if ($p.MainWindowTitle -notlike '*Rusty Lobby*' -or -not $p.Responding) { throw "no working window" }
+          Stop-Process $p
       - shell: bash
         run: |
           mkdir out && cp target/release/rusty-lobby.exe LICENSE README.md out/
@@ -117,9 +130,22 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: android, path: "RustyLobby-android-*.apk" }
 
+  android-starts:
+    needs: android
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: android }
+      - name: Open the app on an emulated phone
+        timeout-minutes: 20
+        run: |
+          pip install --break-system-packages aiohttp pillow
+          bash tests/android.sh RustyLobby-android-x86_64.apk
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, android]
+    needs: [audit, linux, windows, android, android-starts]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

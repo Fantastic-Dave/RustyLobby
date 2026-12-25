@@ -102,3 +102,18 @@ pub fn before_share(then: impl FnOnce(&mut crate::app::App, bool) + 'static) {
 pub fn background() {}
 
 pub fn visible() -> bool { true }
+
+#[cfg(test)]
+mod tests {
+    use rl_core::vault::KeyStore;
+
+    /// Needs a signed-in desktop: `cargo test -- --ignored system_keys`.
+    #[test]
+    #[ignore]
+    fn system_keys() {
+        let sealed = super::Keys.seal(&[0, 255, 7, 10]).unwrap();
+        assert_eq!(*super::Keys.open(&sealed).unwrap(), [0, 255, 7, 10]);
+        super::Keys.forget(&sealed);
+        assert!(super::Keys.open(&sealed).is_err());
+    }
+}
