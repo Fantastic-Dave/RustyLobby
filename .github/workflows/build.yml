@@ -156,4 +156,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd out && sha256sum * > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "Rusty Lobby $GITHUB_REF_NAME (untested)" --notes "Untested pre-release. The app was tried against stand-in servers, not yet with real Fluxer or Stoat accounts or on a real phone." ./*
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "Rusty Lobby $GITHUB_REF_NAME (untested)" --notes "Untested pre-release. The app was tried against stand-in servers, on an emulated phone and on Windows and Linux machines, not yet with real Fluxer or Stoat accounts or on a real phone." ./*

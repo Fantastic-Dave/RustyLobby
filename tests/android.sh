@@ -34,7 +34,8 @@ signed_in() { curl -s localhost:9100/log | python3 -c "
 import json, sys
 l = json.load(sys.stdin); print(sum(x[0] == 'fluxer-ws' and x[1] == 2 for x in l), sum(x[0] == 'stoat-ws' and x[1] == 'Authenticate' for x in l))"; }
 
-adb install "$1"
+# Permissions granted up front, so the system's questions don't cover the app.
+adb install -g "$1"
 adb logcat -c
 adb shell am start -W -n $app/.MainActivity; sleep 20
 alive "after opening"; drawn "first screen"
