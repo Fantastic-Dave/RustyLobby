@@ -2,6 +2,8 @@
 
 mod mic;
 mod share;
+#[cfg(target_os = "linux")]
+mod sound_linux;
 
 #[cfg(target_os = "android")]
 pub use share::android;

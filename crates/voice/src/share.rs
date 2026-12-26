@@ -80,7 +80,7 @@ impl Sharing {
         let sink = VideoSink { source, max_height: o.share_height };
 
         let mut audio = None;
-        if o.share_audio && what.kind != SourceKind::Pattern && HAS_AUDIO {
+        if o.share_audio && HAS_AUDIO && (o.devices || what.kind != SourceKind::Pattern) {
             let src = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 2, 200);
             let t = LocalAudioTrack::create_audio_track("screen-audio", RtcAudioSource::Native(src.clone()));
             let po = TrackPublishOptions { source: TrackSource::ScreenshareAudio, audio_encoding: Some(AudioEncoding { max_bitrate: 128_000 }), dtx: false, red: false, ..Default::default() };
@@ -204,11 +204,15 @@ use desktop::capture;
 #[cfg(not(target_os = "android"))]
 pub use desktop::sources;
 
-/// Linux has no way to leave the call itself out of the recording, so friends would hear themselves.
-const HAS_AUDIO: bool = cfg!(any(windows, target_os = "android"));
+const HAS_AUDIO: bool = cfg!(any(windows, target_os = "android", target_os = "linux"));
 
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 fn capture_audio(_: NativeAudioSource, _: Arc<AtomicBool>) {}
+
+#[cfg(target_os = "linux")]
+fn capture_audio(out: NativeAudioSource, stop: Arc<AtomicBool>) {
+    tokio::spawn(async move { if let Err(e) = crate::sound_linux::capture(out, stop).await { log::warn!("screen audio: {e}") } });
+}
 
 /// Everything the PC plays except this app, so the call isn't echoed back.
 #[cfg(windows)]

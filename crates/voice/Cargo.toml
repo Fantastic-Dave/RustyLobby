@@ -17,6 +17,7 @@ webrtc-sys = "0.4.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 livekit = { version = "0.15", features = ["rustls-tls-webpki-roots", "glib-main-loop"] }
 glib = "0.21"
+pulseaudio = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.22"
