@@ -168,6 +168,8 @@ adb logcat -d | grep -E "RustyLobby|AndroidRuntime" | tail -30 || true
 adb shell locksettings set-pin 1234 > /dev/null; sleep 2
 focus() { adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r'; }
 asked() { for _ in $(seq 10); do focus | grep -qi "biometric\|credential" && return 0; sleep 1; done; return 1; }
+# The first Back may only close the keyboard.
+cancel() { for _ in 1 2 3; do adb shell input keyevent BACK; sleep 2; focus | grep -qi "biometric\|credential" || return 0; done; fail "couldn't cancel"; }
 pin() { sleep 1; adb shell input text 1234; adb shell input keyevent ENTER; sleep 4; }
 adb shell am force-stop $app; adb shell am start -W -n $app/.MainActivity; sleep 10
 adb shell input tap $((1080 - $(px 26))) $((bottom - $(px 28))); sleep 2; drawn "settings, for the lock"
@@ -184,8 +186,8 @@ for y in range(h):
 print(found[1] if len(found) > 1 else '')")
 [ -n "$at" ] || fail "couldn't find the lock setting"
 adb shell input tap $((1080 - $(px 40))) $((at + $(px 52)))
-asked || { focus; drawn "no prompt"; fail "didn't ask before locking"; }
-drawn "asking to lock"; pin; drawn "lock turned on"
+asked || fail "didn't ask before locking"
+pin; drawn "lock turned on"
 adb shell cat $data/vault.json | tr -d '\r' > /tmp/vault.json
 python3 -c "
 import json; v = json.load(open('/tmp/vault.json')); assert v.get('finger') and not v['sealed'] and not v['salt'], sorted(k for k in v if v[k])" || fail "the sign-ins aren't locked"
@@ -196,7 +198,7 @@ say '{"user":"102","channel":"700","text":"locked but heard"}'; sleep 3
 echo "ok: messages arrive while locked"
 n=$(signed_in); adb shell am start -W -n $app/.MainActivity; asked || fail "didn't ask when starting"
 sleep 4; [ "$(signed_in)" = "$n" ] || fail "signed in before being unlocked"
-adb shell input keyevent BACK; sleep 3; alive "after cancelling"; drawn "locked"
+cancel; alive "after cancelling"; drawn "locked"
 [ "$(signed_in)" = "$n" ] || fail "cancelling unlocked it"
 at=$(python3 -c "
 from PIL import Image
@@ -208,7 +210,7 @@ alive "unlocked"; drawn "unlocked"
 adb shell input keyevent HOME; sleep 5; adb shell am start -W -n $app/.MainActivity; sleep 3
 focus | grep -q MainActivity || fail "asked again after only a moment"
 adb shell input keyevent HOME; sleep 66; adb shell am start -W -n $app/.MainActivity; asked || fail "didn't ask after a minute away"
-adb shell input keyevent BACK; sleep 2; drawn "covered"; adb shell input tap 540 "$at"; asked || fail "the cover's button didn't ask"
+cancel; drawn "covered"; adb shell input tap 540 "$at"; asked || fail "the cover's button didn't ask"
 pin; alive "uncovered"; drawn "uncovered"
 echo "ok: locks again after a minute away"
 # With both processes gone nobody has the key, and the person is told.
