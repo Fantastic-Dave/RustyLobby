@@ -20,7 +20,7 @@ sleep 15
 adb root; sleep 3; adb wait-for-device
 adb reverse tcp:9100 tcp:9100; adb reverse tcp:9200 tcp:9200
 
-fail() { echo "FAILED: $1"; adb logcat -d | grep -E "RustyLobby|AndroidRuntime|DEBUG  |linker" | tail -80; exit 1; }
+fail() { echo "FAILED: $1"; adb logcat -b crash -d | tail -60; adb logcat -d | grep -E "RustyLobby|AndroidRuntime|rustylobby|linker" | tail -60; exit 1; }
 alive() { local p; p=$(adb shell pidof $app || true); [ -n "$p" ] || fail "not running $1"; echo "ok: running $1"; }
 drawn() {
     adb exec-out screencap -p > /tmp/screen.png
@@ -58,6 +58,16 @@ adb shell am force-stop $app; adb shell am start -W -n $app/.MainActivity; sleep
 alive "after a restart"; [ "$(signed_in)" = "2 2" ] || fail "the restart didn't sign in from the vault: $(signed_in)"
 echo "ok: signed in again from the vault"
 
+# Android sometimes takes the window away and rebuilds it in the same process.
+adb shell settings put global always_finish_activities 1
+for n in 1 2 3; do
+    adb shell input keyevent HOME; sleep 4
+    adb shell am start -W -n $app/.MainActivity > /dev/null; sleep 5
+done
+alive "after its window was rebuilt three times"; drawn "rebuilt"
+adb shell settings put global always_finish_activities 0
+adb shell am force-stop $app; adb shell am start -W -n $app/.MainActivity; sleep 10
+
 before=$(adb shell "stat -c %Y $data/*.json" | tr '\n\r' '  ')
 adb shell input keyevent HOME; sleep 5; alive "in the background"
 adb shell am start -n $app/.MainActivity; sleep 5; alive "after coming back"; drawn "after coming back"
@@ -79,7 +89,12 @@ nav=$(adb shell dumpsys window displays | grep -oE 'navigationBars[^,]*frame=\[0
 echo "screen between $top and $nav"
 say '{"direct":true,"ring":true}'; sleep 3; drawn "ringing"
 adb shell input tap $((540 + $(px 155))) $((top + $(px 49))); sleep 4; drawn "asking before a direct call"
-adb shell input tap $((540 + $(px 80))) $(( (top + nav) / 2 + $(px 38) )); sleep 5; drawn "in the call"
+# How the text wraps moves the button a little.
+for y in 60 48 72 36 84 96; do
+    adb shell input tap $((540 + $(px 80))) $(( (top + nav) / 2 + $(px $y) )); sleep 2
+    curl -s localhost:9100/log | grep -q '"p2p": true' && break
+done
+sleep 4; drawn "in the call"
 curl -s localhost:9100/log | grep -q '"p2p": true' || fail "didn't join the direct call"
 # Mute, deafen, camera, share, more, leave. 52 wide and at most 12 apart.
 gap=$(python3 -c "w=1080*160/$(adb shell wm density | grep -o '[0-9]*' | tail -1); b=min(52,(w-28-48)/7); print(round((b+min(12,max(4,(w-28-7*b)/6)))/2*10)/10)")

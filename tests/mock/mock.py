@@ -151,7 +151,7 @@ async def pic(req): return picture(req.match_info["s"], int(req.match_info.get("
 async def media(req): return picture(req.path)
 async def log(_): return web.json_response(LOG)
 async def ftalk(req):
-    a = await req.json(); u = a["user"]
+    a = await req.json(); u = a.get("user", "102")
     if a.get("type"): await fsend("TYPING_START", {"channel_id":a["channel"],"user_id":u}); return web.Response()
     if a.get("direct"): DIRECT.add("700")
     if a.get("ring"): await fsend("CALL_CREATE", {"channel_id":"700","message_id":"1","region":None,"ringing":["101"],"voice_states":[{**vs("102","700","cx"),"guild_id":None}]}); return web.Response()

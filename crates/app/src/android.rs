@@ -27,8 +27,6 @@ fn android_main(a: slint::android::AndroidApp) {
     let _ = DATA.set(a.internal_data_path().unwrap_or_default());
     if let Err(e) = slint::android::init(a) { return log::error!("no window: {e}") }
     if let Err(e) = app::run() { log::error!("{e}") }
-    // Slint can only be started once in a process, so the next window gets a new one.
-    std::process::exit(0)
 }
 
 fn call(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<()>) {
