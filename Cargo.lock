@@ -5857,6 +5857,7 @@ dependencies = [
  "env_logger",
  "futures-util",
  "glib",
+ "libc",
  "livekit",
  "livekit-api",
  "log",
@@ -5865,6 +5866,8 @@ dependencies = [
  "tokio",
  "wasapi",
  "webrtc-sys",
+ "windows",
+ "zune-jpeg",
 ]
 
 [[package]]

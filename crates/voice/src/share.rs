@@ -8,7 +8,7 @@ use livekit::{
     webrtc::{
         audio_source::{native::NativeAudioSource, AudioSourceOptions},
         native::yuv_helper,
-        video_frame::{I420Buffer, VideoFrame, VideoRotation},
+        video_frame::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation},
         video_source::{native::NativeVideoSource, RtcVideoSource, VideoResolution},
     },
 };
@@ -46,6 +46,15 @@ struct VideoSink {
     max_height: u32,
 }
 
+/// The limit is on the short side, so an upright phone keeps its sharpness.
+pub(crate) fn shrink(mut b: I420Buffer, max: u32) -> I420Buffer {
+    let (w, h) = (b.width(), b.height());
+    let short = w.min(h);
+    if short <= max { return b }
+    let k = |x: u32| ((x as u64 * max as u64 / short as u64) as u32 & !1).max(2);
+    b.scale(k(w) as i32, k(h) as i32)
+}
+
 impl VideoSink {
     /// `rgba`: byte order R,G,B,A when true, B,G,R,A when false.
     fn push(&self, data: &[u8], stride: u32, w: u32, h: u32, rgba: bool) {
@@ -59,12 +68,7 @@ impl VideoSink {
             let f = if rgba { yuv_helper::abgr_to_i420 } else { yuv_helper::argb_to_i420 };
             f(data, stride, y, sy, u, su, v, sv, w as i32, h as i32);
         }
-        // The limit is on the short side, so an upright phone keeps its sharpness.
-        let short = w.min(h);
-        if short > self.max_height {
-            let k = |x: u32| ((x as u64 * self.max_height as u64 / short as u64) as u32 & !1).max(2);
-            b = b.scale(k(w) as i32, k(h) as i32);
-        }
+        let b = shrink(b, self.max_height);
         self.source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, b));
     }
 }

@@ -68,3 +68,35 @@ async fn screen_share_reaches_the_other_side() {
 async fn encrypted_calls_work_with_the_room_key() {
     share_and_watch(Some("room-key-from-server".into())).await
 }
+
+/// White on the left for everyone, and mirrored for the person themself.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn camera() {
+    let url = "ws://127.0.0.1:7880".to_string();
+    let o = Options { devices: false, ..Default::default() };
+    let (a, mut ra) = Voice::join(url.clone(), token("camera", "user_111_conn"), None, o.clone());
+    let (b, mut rb) = Voice::join(url, token("camera", "01STOATUSER"), None, o);
+    until(&mut ra, "a", |e| matches!(e, Event::Connected { .. }).then_some(())).await;
+    until(&mut rb, "b", |e| matches!(e, Event::Connected { .. }).then_some(())).await;
+    a.camera(Some(rl_voice::PATTERN.into()));
+    let me = until(&mut ra, "own picture", |e| match e { Event::Frame(u, Feed::Camera, f) if u.is_empty() => Some(f), _ => None }).await;
+    until(&mut rb, "feed", |e| matches!(e, Event::FeedOn(u, Feed::Camera) if u == "111").then_some(())).await;
+    b.watch("111", Feed::Camera, true);
+    let mut n = 0;
+    let f = until(&mut rb, "frames", |e| match e { Event::Frame(_, Feed::Camera, f) => { n += 1; (n > 10).then_some(f) } _ => None }).await;
+    let light = |f: &rl_voice::Frame, x: u32| f.rgba[((f.height / 2 * f.width + x) * 4) as usize] > 128;
+    assert!(f.height > f.width && me.height > me.width, "should be upright: {}x{}", f.width, f.height);
+    assert!(light(&f, f.width / 8) && !light(&f, f.width * 7 / 8), "turned the wrong way");
+    assert!(!light(&me, me.width / 8) && light(&me, me.width * 7 / 8), "your own picture should be mirrored");
+    a.camera(None);
+    until(&mut ra, "off", |e| matches!(e, Event::Filming(false)).then_some(())).await;
+    until(&mut rb, "feed off", |e| matches!(e, Event::FeedOff(u, Feed::Camera) if u == "111").then_some(())).await;
+    // This machine has no camera, which has to be said rather than shown as a black picture.
+    if rl_voice::cameras().is_empty() {
+        a.camera(Some(String::new()));
+        assert!(until(&mut ra, "why", |e| match e { Event::Problem(m) => Some(m), _ => None }).await.contains("no camera"));
+    }
+    a.leave();
+    b.leave();
+}

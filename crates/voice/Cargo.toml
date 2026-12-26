@@ -18,9 +18,12 @@ webrtc-sys = "0.4.2"
 livekit = { version = "0.15", features = ["rustls-tls-webpki-roots", "glib-main-loop"] }
 glib = "0.21"
 pulseaudio = "0.3"
+libc = "0.2"
+zune-jpeg = "0.5"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.22"
+windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com"] }
 
 [dev-dependencies]
 livekit-api = { version = "0.5", default-features = false, features = ["access-token"] }

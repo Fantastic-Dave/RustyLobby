@@ -1,5 +1,6 @@
 //! Voice, video and screen sharing over LiveKit, which both networks use.
 
+mod camera;
 mod mic;
 mod share;
 #[cfg(target_os = "linux")]
@@ -7,6 +8,9 @@ mod sound_linux;
 
 #[cfg(target_os = "android")]
 pub use share::android;
+#[cfg(target_os = "android")]
+pub use camera::{android_frame, android_lost};
+pub use camera::{cameras, Camera, PATTERN};
 pub use mic::{level as mic_level, Noise};
 pub use share::{sources, Source, SourceKind};
 
@@ -16,9 +20,9 @@ use livekit::{
     options::{AudioEncoding, TrackPublishOptions, VideoEncoding},
     DisconnectReason,
     prelude::*,
-    webrtc::{native::yuv_helper, video_stream::native::NativeVideoStream},
+    webrtc::{native::yuv_helper, video_frame::VideoRotation, video_stream::native::NativeVideoStream},
 };
-use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::{Duration, Instant}};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 #[derive(Clone, Debug)]
@@ -67,6 +71,8 @@ pub enum Event {
     FeedOff(String, Feed),
     Frame(String, Feed, Frame),
     Sharing(bool),
+    /// Your own camera is on. Its picture comes as a `Frame` with an empty user.
+    Filming(bool),
     Problem(String),
 }
 
@@ -78,6 +84,7 @@ enum Cmd {
     Video(bool),
     Noise(Noise),
     Share(Option<Source>),
+    Camera(Option<String>),
     Leave,
 }
 
@@ -106,6 +113,8 @@ impl Voice {
     pub fn show_video(&self, on: bool) { let _ = self.cmd.send(Cmd::Video(on)); }
     pub fn noise(&self, n: Noise) { let _ = self.cmd.send(Cmd::Noise(n)); }
     pub fn share(&self, what: Option<Source>) { let _ = self.cmd.send(Cmd::Share(what)); }
+    /// A camera's ID, empty for the first one, or `None` to turn it off.
+    pub fn camera(&self, id: Option<String>) { let _ = self.cmd.send(Cmd::Camera(id)); }
     pub fn leave(&self) { let _ = self.cmd.send(Cmd::Leave); }
 }
 
@@ -198,6 +207,8 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
     let st = Arc::new(Mutex::new(Shared { deaf: opts.deaf, silenced: HashSet::new(), watching: HashSet::new(), video: true }));
     let mut readers: HashMap<TrackSid, tokio::task::JoinHandle<()>> = HashMap::new();
     let mut sharing: Option<share::Sharing> = None;
+    let mut filming: Option<camera::Filming> = None;
+    let preview = Arc::new(AtomicBool::new(true));
     let mut speaking: Vec<String> = vec![];
     let mut noise = opts.noise;
     let mut check = tokio::time::interval(Duration::from_secs(5));
@@ -232,6 +243,7 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
                 }
                 Some(Cmd::Video(on)) => {
                     st.lock().unwrap().video = on;
+                    preview.store(on, Ordering::Relaxed);
                     for p in room.remote_participants().values() {
                         for t in p.track_publications().values().filter(|t| feed_of(t.source()).is_some() && t.is_subscribed()) { t.set_enabled(on) }
                     }
@@ -248,6 +260,14 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
                     }
                     noise = n;
                 }
+                Some(Cmd::Camera(id)) => {
+                    if let Some(f) = filming.take() { f.stop(&me).await }
+                    let r = match id { Some(id) => camera::Filming::start(&me, id, preview.clone(), tx.clone()).await.map(Some), None => Ok(None) };
+                    match r {
+                        Ok(f) => { filming = f; let _ = tx.send(Event::Filming(filming.is_some())); }
+                        Err(e) => { let _ = tx.send(Event::Filming(false)); let _ = tx.send(Event::Problem(e)); }
+                    }
+                }
                 Some(Cmd::Share(None)) => if let Some(s) = sharing.take() { s.stop(&me).await; let _ = tx.send(Event::Sharing(false)); },
                 Some(Cmd::Share(Some(src))) => {
                     if let Some(s) = sharing.take() { s.stop(&me).await }
@@ -257,6 +277,11 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
                     }
                 }
             },
+            why = camera::ended(&mut filming), if filming.is_some() => {
+                if let Some(f) = filming.take() { f.stop(&me).await }
+                let _ = tx.send(Event::Filming(false));
+                if !why.is_empty() { let _ = tx.send(Event::Problem(why)); }
+            }
             _ = check.tick(), if noise == Noise::Strong => if mic::too_slow() {
                 noise = Noise::Light;
                 let _ = tx.send(Event::Problem("Strong noise cancelling is too much for this device, so Light is on".into()));
@@ -305,6 +330,7 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
         }
     };
     if let Some(s) = sharing.take() { s.stop(&me).await }
+    if let Some(f) = filming.take() { f.stop(&me).await }
     readers.into_values().for_each(|r| r.abort());
     let _ = room.close().await;
     if audio.is_some() { mic::stop() }
@@ -355,8 +381,24 @@ async fn read(track: RemoteVideoTrack, user: String, feed: Feed, tx: UnboundedSe
         // libyuv names formats by word order, so its ABGR is RGBA in memory.
         let ((y, u, v), (sy, su, sv)) = (b.data(), b.strides());
         yuv_helper::i420_to_abgr(y, sy, u, su, v, sv, &mut rgba, w * 4, w as i32, h as i32);
-        if tx.send(Event::Frame(user.clone(), feed, Frame { width: w, height: h, rgba })).is_err() { return }
+        if tx.send(Event::Frame(user.clone(), feed, turn(Frame { width: w, height: h, rgba }, f.rotation))).is_err() { return }
     }
+}
+
+/// Phones send their camera as the sensor sees it, with a note of how far to turn it.
+pub(crate) fn turn(f: Frame, r: VideoRotation) -> Frame {
+    let (w, h) = (f.width as usize, f.height as usize);
+    let (src, _) = f.rgba.as_chunks::<4>();
+    let mut out = vec![0u8; f.rgba.len()];
+    let (dst, _) = out.as_chunks_mut::<4>();
+    match r {
+        VideoRotation::VideoRotation0 => return f,
+        VideoRotation::VideoRotation180 => for (a, b) in dst.iter_mut().zip(src.iter().rev()) { *a = *b },
+        VideoRotation::VideoRotation90 => for y in 0..h { for x in 0..w { dst[x * h + h - 1 - y] = src[y * w + x] } },
+        VideoRotation::VideoRotation270 => for y in 0..h { for x in 0..w { dst[(w - 1 - x) * h + y] = src[y * w + x] } },
+    }
+    let (width, height) = if r == VideoRotation::VideoRotation180 { (f.width, f.height) } else { (f.height, f.width) };
+    Frame { width, height, rgba: out }
 }
 
 pub(crate) fn share_encoding(height: u32, fps: u32) -> VideoEncoding {
@@ -367,6 +409,15 @@ pub(crate) fn share_encoding(height: u32, fps: u32) -> VideoEncoding {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn turning() {
+        // 1 2 3 over 4 5 6
+        let f = || Frame { width: 3, height: 2, rgba: (1..=6).flat_map(|n| [n; 4]).collect() };
+        let t = |r| { let f = turn(f(), r); (f.width, f.rgba.iter().step_by(4).copied().collect::<Vec<_>>()) };
+        assert_eq!(t(VideoRotation::VideoRotation90), (2, vec![4, 1, 5, 2, 6, 3]));
+        assert_eq!(t(VideoRotation::VideoRotation180), (3, vec![6, 5, 4, 3, 2, 1]));
+        assert_eq!(t(VideoRotation::VideoRotation270), (2, vec![3, 6, 2, 5, 1, 4]));
+    }
     #[test]
     fn identities() {
         assert_eq!(user_of("user_123_abc"), "123");
