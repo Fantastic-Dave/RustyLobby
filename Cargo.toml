@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/voice", "crates/app"]
+members = ["crates/core", "crates/denoise", "crates/voice", "crates/app"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,9 +11,16 @@ license = "MIT"
 [profile.dev]
 debug = 0
 
+# Too slow to try out otherwise.
+[profile.dev.package.rl-denoise]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"
 codegen-units = 4
 strip = true
 panic = "abort"
+
+[patch.crates-io]
+webrtc-sys = { path = "vendor/webrtc-sys" }

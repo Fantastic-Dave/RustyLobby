@@ -1,9 +1,11 @@
 //! Voice, video and screen sharing over LiveKit, which both networks use.
 
+mod mic;
 mod share;
 
 #[cfg(target_os = "android")]
 pub use share::android;
+pub use mic::{level as mic_level, Noise};
 pub use share::{sources, Source, SourceKind};
 
 use futures_util::StreamExt;
@@ -21,7 +23,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 pub struct Options {
     pub mute: bool,
     pub deaf: bool,
-    pub noise_suppression: bool,
+    pub noise: Noise,
     pub echo_cancellation: bool,
     pub auto_gain: bool,
     /// Device names; empty for the system default.
@@ -36,7 +38,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { mute: false, deaf: false, noise_suppression: true, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), share_fps: 30, share_height: 1080, share_audio: true, devices: true }
+        Options { mute: false, deaf: false, noise: Noise::Light, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), share_fps: 30, share_height: 1080, share_audio: true, devices: true }
     }
 }
 
@@ -72,6 +74,7 @@ enum Cmd {
     Watch(String, Feed, bool),
     Silence(String, bool),
     Video(bool),
+    Noise(Noise),
     Share(Option<Source>),
     Leave,
 }
@@ -99,6 +102,7 @@ impl Voice {
     pub fn silence(&self, user: &str, on: bool) { let _ = self.cmd.send(Cmd::Silence(user.into(), on)); }
     /// Off while no video is on screen: the server stops sending it.
     pub fn show_video(&self, on: bool) { let _ = self.cmd.send(Cmd::Video(on)); }
+    pub fn noise(&self, n: Noise) { let _ = self.cmd.send(Cmd::Noise(n)); }
     pub fn share(&self, what: Option<Source>) { let _ = self.cmd.send(Cmd::Share(what)); }
     pub fn leave(&self) { let _ = self.cmd.send(Cmd::Leave); }
 }
@@ -159,7 +163,10 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
     // Held for the whole call: dropping it closes the microphone and speakers.
     let audio = if opts.devices { Some(PlatformAudio::new().map_err(|e| format!("Couldn't open the sound system: {e}"))?) } else { None };
     if let Some(a) = &audio {
-        let _ = a.configure_audio_processing(AudioProcessingOptions { echo_cancellation: opts.echo_cancellation, noise_suppression: opts.noise_suppression, auto_gain_control: opts.auto_gain, ..Default::default() });
+        webrtc_sys::capture_filter::set_options(opts.echo_cancellation, opts.auto_gain, opts.noise == Noise::Basic);
+        mic::set(opts.noise);
+        // Sound chips' own processing varies too much between devices, so it's kept off.
+        let _ = a.configure_audio_processing(AudioProcessingOptions { echo_cancellation: false, noise_suppression: false, auto_gain_control: false, prefer_hardware_processing: false });
         if let Some(d) = a.recording_devices().find(|d| !opts.mic.is_empty() && d.name == opts.mic) { let _ = a.set_recording_device(&d.id); }
         if let Some(d) = a.playout_devices().find(|d| !opts.speaker.is_empty() && d.name == opts.speaker) { let _ = a.set_playout_device(&d.id); }
     }
@@ -177,12 +184,9 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
     let mic_state = match &audio {
         // Listening still works when speaking doesn't.
         Some(a) => {
-            let t = LocalAudioTrack::create_audio_track("microphone", a.rtc_source());
-            if muted { t.mute() }
-            let o = TrackPublishOptions { source: TrackSource::Microphone, audio_encoding: Some(AudioEncoding { max_bitrate: 64_000 }), ..Default::default() };
-            match me.publish_track(LocalTrack::Audio(t.clone()), o).await {
-                Ok(_) => { mic = Some(t); Ok(()) }
-                Err(e) => Err(e.to_string()),
+            match speak(&me, a, muted).await {
+                Ok(t) => { mic = Some(t); Ok(()) }
+                Err(e) => Err(e),
             }
         }
         None => Ok(()),
@@ -193,6 +197,8 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
     let mut readers: HashMap<TrackSid, tokio::task::JoinHandle<()>> = HashMap::new();
     let mut sharing: Option<share::Sharing> = None;
     let mut speaking: Vec<String> = vec![];
+    let mut noise = opts.noise;
+    let mut check = tokio::time::interval(Duration::from_secs(5));
 
     let consider = |user: &str, p: &RemoteTrackPublication, tx: &UnboundedSender<Event>| {
         if let Some(f) = feed_of(p.source()) { let _ = tx.send(Event::FeedOn(user.into(), f)); }
@@ -228,6 +234,18 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
                         for t in p.track_publications().values().filter(|t| feed_of(t.source()).is_some() && t.is_subscribed()) { t.set_enabled(on) }
                     }
                 }
+                Some(Cmd::Noise(n)) => {
+                    mic::set(n);
+                    // WebRTC's own filter is fixed when the track is made.
+                    if (n == Noise::Basic) != (noise == Noise::Basic) {
+                        webrtc_sys::capture_filter::set_options(opts.echo_cancellation, opts.auto_gain, n == Noise::Basic);
+                        if let (Some(a), Some(old)) = (&audio, mic.take()) {
+                            let _ = me.unpublish_track(&old.sid()).await;
+                            match speak(&me, a, muted).await { Ok(t) => mic = Some(t), Err(e) => { let _ = tx.send(Event::Problem(e)); } }
+                        }
+                    }
+                    noise = n;
+                }
                 Some(Cmd::Share(None)) => if let Some(s) = sharing.take() { s.stop(&me).await; let _ = tx.send(Event::Sharing(false)); },
                 Some(Cmd::Share(Some(src))) => {
                     if let Some(s) = sharing.take() { s.stop(&me).await }
@@ -236,6 +254,10 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
                         Err(e) => { let _ = tx.send(Event::Sharing(false)); let _ = tx.send(Event::Problem(e)); }
                     }
                 }
+            },
+            _ = check.tick(), if noise == Noise::Strong => if mic::too_slow() {
+                noise = Noise::Light;
+                let _ = tx.send(Event::Problem("Strong noise cancelling is too much for this device, so Light is on".into()));
             },
             // The shared window closed, or Android's own Stop button was pressed.
             _ = share::ended(&mut sharing), if sharing.is_some() => {
@@ -283,8 +305,16 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
     if let Some(s) = sharing.take() { s.stop(&me).await }
     readers.into_values().for_each(|r| r.abort());
     let _ = room.close().await;
+    if audio.is_some() { mic::stop() }
     drop(audio);
     result
+}
+
+async fn speak(me: &LocalParticipant, a: &PlatformAudio, muted: bool) -> Result<LocalAudioTrack, String> {
+    let t = LocalAudioTrack::create_audio_track("microphone", a.rtc_source());
+    if muted { t.mute() }
+    let o = TrackPublishOptions { source: TrackSource::Microphone, audio_encoding: Some(AudioEncoding { max_bitrate: 64_000 }), ..Default::default() };
+    me.publish_track(LocalTrack::Audio(t.clone()), o).await.map(|_| t).map_err(|e| e.to_string())
 }
 
 fn gone(user: &str, source: TrackSource, tx: &UnboundedSender<Event>, st: &Mutex<Shared>) {

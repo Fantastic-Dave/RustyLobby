@@ -9,6 +9,9 @@ livekit = { version = "0.15", features = ["rustls-tls-webpki-roots"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 log = "0.4"
+rl-denoise = { path = "../denoise" }
+# The copy in vendor/, for the microphone hook.
+webrtc-sys = "0.4.2"
 
 # Wayland's screen picker answers over D-Bus, which needs a GLib loop.
 [target.'cfg(target_os = "linux")'.dependencies]
