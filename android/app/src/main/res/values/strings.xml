@@ -10,4 +10,13 @@
     <string name="no_files">No file picker is installed</string>
     <string name="too_big">%1$s is over 100 MB</string>
     <string name="unreadable">Couldn\'t read %1$s</string>
+    <string name="channel_stay">Staying connected</string>
+    <string name="connected">Connected</string>
+    <string name="new_message">New message</string>
+    <string name="battery_done">Already allowed</string>
+    <string name="no_camera">There\'s no camera here</string>
+    <string name="camera_taken">Another app took over the camera</string>
+    <string name="camera_busy">Another app is using the camera</string>
+    <string name="camera_off">The camera is turned off for all apps on this phone</string>
+    <string name="camera_failed">The camera didn\'t start</string>
 </resources>

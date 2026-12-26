@@ -45,6 +45,11 @@ jobs:
           ./livekit-server --dev --bind 127.0.0.1 &
           sleep 3
           cargo test -p rl-voice --locked -- --ignored --test-threads=1
+      - name: A camera, made up by the kernel
+        run: |
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vivid || { echo "::warning::no virtual camera here"; exit 0; }
+          sleep 1; sudo chmod 666 /dev/video*
+          cargo test -p rl-voice --locked --lib -- --ignored --nocapture camera
       - run: cargo build --release --locked -p rusty-lobby --bin rusty-lobby
       - run: |
           mkdir -p out/rusty-lobby && cp target/release/rusty-lobby assets/icon.png LICENSE README.md out/rusty-lobby/
@@ -61,7 +66,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release --locked -p rusty-lobby --bin rusty-lobby
       - name: Keep a secret in the real Credential Manager
-        run: cargo test --release --locked -p rusty-lobby --lib -- --ignored system_keys
+        run: |
+          cargo test --release --locked -p rusty-lobby --lib -- --ignored system_keys
+          cargo test --release --locked -p rl-denoise -p rl-voice --lib -- --nocapture
       - name: It opens a window and stays up
         shell: pwsh
         run: |
@@ -72,6 +79,15 @@ jobs:
           $p.Refresh()
           "window: '$($p.MainWindowTitle)', answering: $($p.Responding), memory: $([int]($p.WorkingSet64 / 1MB)) MB, CPU: $($p.TotalProcessorTime.TotalSeconds) s"
           if ($p.MainWindowTitle -notlike '*Rusty Lobby*' -or -not $p.Responding) { throw "no working window" }
+          # Closing the window leaves it running for notifications, and opening it again finds it.
+          $null = $p.CloseMainWindow(); Start-Sleep 3; $p.Refresh()
+          if ($p.HasExited) { throw "it quit when the window closed" }
+          "after closing: window handle $($p.MainWindowHandle)"
+          $q = Start-Process target\release\rusty-lobby.exe -PassThru
+          if (-not $q.WaitForExit(5000)) { throw "a second copy kept running" }
+          Start-Sleep 2; $p.Refresh()
+          "after opening it again: window '$($p.MainWindowTitle)'"
+          if ($p.MainWindowTitle -notlike '*Rusty Lobby*') { throw "the window didn't come back" }
           Stop-Process $p
       - shell: bash
         run: |

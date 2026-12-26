@@ -5,12 +5,14 @@ use livekit::webrtc::video_frame::{I420Buffer, VideoRotation};
 use std::{sync::{atomic::{AtomicBool, Ordering}, Condvar, Mutex}, time::{Duration, Instant}};
 
 struct State {
+    /// Tells a camera that's closing from the one that replaced it.
+    turn: u64,
     lens: Option<Lens>,
     ready: Option<tokio::sync::oneshot::Sender<()>>,
     lost: Option<String>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { lens: None, ready: None, lost: None });
+static STATE: Mutex<State> = Mutex::new(State { turn: 0, lens: None, ready: None, lost: None });
 static CHANGED: Condvar = Condvar::new();
 
 pub fn cameras() -> Vec<Camera> {
@@ -23,16 +25,16 @@ pub fn halt() { CHANGED.notify_all() }
 /// The app starts the Java side itself, because Android asks for permission first.
 pub fn film(_: &str, lens: Lens, stop: &AtomicBool, ready: tokio::sync::oneshot::Sender<()>) -> Result<(), String> {
     let mut s = STATE.lock().unwrap();
-    *s = State { lens: Some(lens), ready: Some(ready), lost: None };
+    let turn = s.turn + 1;
+    *s = State { turn, lens: Some(lens), ready: Some(ready), lost: None };
     let start = Instant::now();
     let r = loop {
-        if stop.load(Ordering::Relaxed) { break Ok(()) }
+        if stop.load(Ordering::Relaxed) || s.turn != turn { break Ok(()) }
         if let Some(e) = s.lost.take() { break Err(e) }
         if s.ready.is_some() && start.elapsed() > Duration::from_secs(8) { break Err("The camera didn't start".into()) }
         s = CHANGED.wait_timeout(s, Duration::from_millis(500)).unwrap().0;
     };
-    s.lens = None;
-    s.ready = None;
+    if s.turn == turn { s.lens = None; s.ready = None }
     r
 }
 

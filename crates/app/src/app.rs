@@ -2,10 +2,10 @@
 //! comes back through [`go`].
 
 use crate::{pics::Pics, platform, App as Ui, *};
-use rl_core::{safety, settings::{Account, Store}, theme, vault::{self, Opened, Vault}, catalogue::{self, Endpoint}, Client, Event, FilePart, Id, Login, Message, Net, OutMessage, Presence, Relation, State, VoiceGrant};
-use rl_voice::{Event as VEvent, Feed, Options, Source, Voice};
+use rl_core::{safety, settings::{Account, Store}, theme, vault::{self, Opened, Vault}, catalogue::{self, Endpoint}, Client, Event, FilePart, Id, Login, Message, Net, OutMessage, Presence, Relation, StageRole, State};
+use rl_voice::{Feed, Source, Voice};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use std::{cell::RefCell, collections::{HashMap, HashSet}, future::Future, rc::Rc, sync::{atomic::{AtomicBool, Ordering}, Arc, OnceLock}, time::{Duration, Instant}};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, future::Future, rc::Rc, sync::OnceLock, time::{Duration, Instant}};
 
 static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
@@ -62,6 +62,12 @@ pub struct Call {
     pub muted: bool,
     pub deaf: bool,
     pub sharing: bool,
+    pub filming: bool,
+    /// Fluxer's ID for this connection. We can be in one channel from two devices.
+    pub connection: Option<String>,
+    /// Connected straight to the others.
+    pub direct: bool,
+    pub role: StageRole,
     pub speaking: HashSet<Id>,
     pub feeds: HashSet<(Id, Feed)>,
     pub watching: HashSet<Id>,
@@ -77,8 +83,8 @@ pub enum Context {
     Edit(Id),
 }
 
-type MenuFn = Box<dyn FnOnce(&mut App)>;
-type FormFn = Box<dyn FnOnce(&mut App, Vec<String>)>;
+pub type MenuFn = Box<dyn FnOnce(&mut App)>;
+pub type FormFn = Box<dyn FnOnce(&mut App, Vec<String>)>;
 
 pub struct App {
     pub ui: Ui,
@@ -103,8 +109,8 @@ pub struct App {
     /// First unread message when the channel was opened.
     pub fresh: Option<Id>,
     pub call: Option<Call>,
-    waiting_call: Option<(u32, Id)>,
-    serial: u64,
+    pub waiting_call: Option<(u32, Id)>,
+    pub serial: u64,
     menu: Vec<MenuFn>,
     form: Option<FormFn>,
     picker: Option<Option<Id>>,
@@ -119,7 +125,7 @@ pub struct App {
     pub cache: HashMap<Id, (u64, MsgItem)>,
     pic_timer: bool,
     save_soon: bool,
-    video_on: bool,
+    pub video_on: bool,
 }
 
 #[derive(Default)]
@@ -170,7 +176,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // The date can turn while the app stays open.
     let day = slint::Timer::default();
     day.start(slint::TimerMode::Repeated, Duration::from_secs(1800), || with(|a| a.apply_theme(false)));
-    let r = handle.run();
+    platform::ready(&handle);
+    let r = platform::run(&handle);
     with(|a| {
         a.end_call();
         a.flush();
@@ -229,7 +236,7 @@ impl App {
     pub fn acc_mut(&mut self, id: u32) -> Option<&mut Acc> {
         self.accs.iter_mut().find(|a| a.id == id)
     }
-    fn client(&self, id: u32) -> Option<Client> {
+    pub fn client(&self, id: u32) -> Option<Client> {
         self.acc(id)?.client.clone()
     }
     /// Reads `account|id`, or an ID on the account of the open channel.
@@ -253,6 +260,8 @@ impl App {
                     return self.render();
                 }
                 Event::VoiceGrant(g) => { self.start_voice(id, g.clone()); continue }
+                Event::VoiceDirectOnly => { self.ask_direct(id); continue }
+                Event::VoiceSignal { from, user, data } => { if let Some(v) = self.call.as_ref().filter(|c| c.acc == id && c.direct).and_then(|c| c.voice.as_ref()) { v.signal(from.clone(), user.clone(), data.clone()) } continue }
                 Event::VoiceRefused(m) => {
                     if self.waiting_call.as_ref().is_some_and(|c| c.0 == id) { self.end_call() }
                     self.toast(m);
@@ -273,10 +282,13 @@ impl App {
             }
             side |= !matches!(e, Event::Typing { .. } | Event::React { .. } | Event::ReactClear { .. } | Event::PollVote { .. } | Event::MessageEdit(_) | Event::MessagePatch { .. } | Event::MessageGone { .. });
             let fresh_start = matches!(e, Event::Reset(_));
+            let voice = matches!(e, Event::Voice { .. } | Event::VoicePatch { .. } | Event::Reset(_));
             let Some(a) = self.acc_mut(id) else { return };
             if let Event::Disconnected(m) = &e { a.note = m.clone() }
             if matches!(e, Event::Reset(_) | Event::Connected) { a.note.clear() }
             a.state.apply(e);
+            if voice { self.voice_changed(id) }
+            let Some(a) = self.acc_mut(id) else { return };
             if fresh_start {
                 let name = a.state.users.get(&a.state.me).map(|u| u.tag()).unwrap_or_default();
                 let changed = !name.is_empty() && a.cfg.name != name;
@@ -299,17 +311,9 @@ impl App {
     fn maybe_notify(&mut self, id: u32, m: &Message) {
         if !self.store.data.notifications { return }
         let Some(a) = self.acc(id) else { return };
-        let private = a.state.channels.get(&m.channel).is_some_and(|c| c.kind.is_private());
-        let mine = m.author == a.state.me;
-        let blocked = a.state.users.get(&m.author).is_some_and(|u| u.relation == Relation::Blocked);
-        let quiet = matches!(a.presence, Presence::Dnd | Presence::Focus);
         let seen = self.channel.as_ref() == Some(&(id, m.channel.clone())) && self.ui.window().is_visible() && self.ui.get_page() == "chat" && platform_focused(&self.ui);
-        if mine || blocked || quiet || seen || !(private || m.mentions.contains(&a.state.me)) { return }
-        let c = a.state.channels.get(&m.channel);
-        let who = m.author_name.clone().unwrap_or_else(|| a.state.display_name(c.and_then(|c| c.server.as_deref()), &m.author));
-        let title = match c { Some(c) if !private => format!("{who} in #{}", c.name), _ => who };
-        let text = if m.content.is_empty() { "Sent an attachment".into() } else { rl_core::markup::preview(&m.content, &render::Look { state: &a.state, server: None, accent: 0 }) };
-        platform::notify(&title, &text);
+        if seen { return }
+        if let Some((title, text)) = note(&a.state, a.presence, m) { platform::notify(&title, &text) }
     }
 
     /// Opens the saved sign-ins and connects them.
@@ -343,7 +347,7 @@ impl App {
     }
 
     /// Changes made close together share one write.
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         if std::mem::replace(&mut self.save_soon, true) { return }
         slint::Timer::single_shot(Duration::from_secs(10), || with(App::flush));
     }
@@ -373,7 +377,7 @@ impl App {
         slint::Timer::single_shot(Duration::from_millis(3000 + m.len() as u64 * 40), move || with(|a| if a.toast_serial == n { a.ui.set_toast("".into()) }));
     }
 
-    fn open_menu(&mut self, title: &str, items: Vec<(&str, bool, MenuFn)>) {
+    pub fn open_menu(&mut self, title: &str, items: Vec<(&str, bool, MenuFn)>) {
         let rows: Vec<MenuItem> = items.iter().enumerate().map(|(i, (l, d, _))| MenuItem { id: i.to_string().into(), label: (*l).into(), danger: *d }).collect();
         self.menu = items.into_iter().map(|(_, _, f)| f).collect();
         self.ui.set_menu_title(title.into());
@@ -381,7 +385,7 @@ impl App {
         self.ui.set_menu_open(true);
     }
 
-    fn open_form(&mut self, title: &str, note: &str, button: &str, danger: bool, fields: &[(&str, &str)], f: FormFn) {
+    pub fn open_form(&mut self, title: &str, note: &str, button: &str, danger: bool, fields: &[(&str, &str)], f: FormFn) {
         let rows: Vec<FormField> = fields.iter().map(|(l, v)| FormField { label: (*l).into(), value: (*v).into(), secret: l.contains("password"), hint: "".into() }).collect();
         self.form = Some(f);
         self.ui.set_form_title(title.into());
@@ -393,7 +397,7 @@ impl App {
     }
 
     /// Runs an API call and shows its error, or `ok` when it isn't empty.
-    fn run<F: Future<Output = rl_core::Result<()>> + Send + 'static>(&mut self, acc: u32, ok: &'static str, f: impl FnOnce(Client) -> F) {
+    pub fn run<F: Future<Output = rl_core::Result<()>> + Send + 'static>(&mut self, acc: u32, ok: &'static str, f: impl FnOnce(Client) -> F) {
         let Some(c) = self.client(acc) else { return self.toast("Not connected yet") };
         go(f(c), move |a, r| match r {
             Ok(()) if ok.is_empty() => {}
@@ -932,6 +936,7 @@ impl App {
                 v.push((if on { "Mute for me" } else { "Unmute for me" }, false, Box::new(move |x| if let Some(c) = &mut x.call { if on { c.silenced.insert(i.clone()); } else { c.silenced.remove(&i); } if let Some(v) = &c.voice { v.silence(&i, on) } })));
             }
         }
+        self.stage_menu(acc, &id, &mut v);
         if let (Some(s), Some(m)) = (server, member) {
             let (i, sv) = (d(), s.clone());
             v.push(("Roles", false, Box::new(move |x| x.roles_menu(acc, sv, i, m.roles))));
@@ -993,123 +998,6 @@ impl App {
 
     // ------------------------------------------------------------ voice
 
-    fn join_call(&mut self, acc: u32, ch: Id) {
-        if self.call.as_ref().is_some_and(|c| c.acc == acc && c.channel == ch) { self.ui.set_page("call".into()); return self.ui.set_chat_open(true) }
-        platform::with_mic(move |a, ok| {
-            if !ok { a.toast("Without the microphone you can listen, but not talk. Allow it in your phone's settings.") }
-            a.join_now(acc, ch, ok)
-        });
-    }
-
-    fn join_now(&mut self, acc: u32, ch: Id, mic: bool) {
-        self.end_call();
-        let Some(a) = self.acc(acc) else { return };
-        let Some(c) = a.state.channels.get(&ch).cloned() else { return };
-        // Only the person starting a private call makes it ring.
-        let ring: Vec<Id> = if c.server.is_none() && a.state.voice_in(&ch).is_empty() { c.recipients.iter().filter(|r| **r != a.state.me).cloned().collect() } else { vec![] };
-        self.serial += 1;
-        self.call = Some(Call { acc, channel: ch.clone(), voice: None, state: "Connecting…".into(), muted: !mic, deaf: false, sharing: false, speaking: HashSet::new(), feeds: HashSet::new(), watching: HashSet::new(), silenced: HashSet::new(), frames: HashMap::new(), big: None, serial: self.serial });
-        self.waiting_call = Some((acc, ch.clone()));
-        if let Some(a) = self.acc_mut(acc) { a.state.apply(Event::Ring { channel: ch.clone(), from: String::new(), ringing: false }) }
-        self.ui.set_page("call".into());
-        self.ui.set_chat_open(true);
-        self.render();
-        let Some(cl) = self.client(acc) else { return };
-        let serial = self.serial;
-        go(async move { cl.voice_join(c.server.as_deref(), &ch, &ring, !mic, false).await }, move |a, r| {
-            if a.call.as_ref().is_none_or(|c| c.serial != serial) { return }
-            match r {
-                Ok(Some(g)) => a.start_voice(acc, g),
-                Ok(None) => slint::Timer::single_shot(Duration::from_secs(20), move || with(|a| if a.waiting_call.is_some() && a.call.as_ref().is_some_and(|c| c.serial == serial) { a.end_call(); a.toast("Voice didn't answer. Try again.") })),
-                Err(e) => { a.end_call(); a.toast(&e.to_string()) }
-            }
-        });
-    }
-
-    fn start_voice(&mut self, acc: u32, g: VoiceGrant) {
-        // A moderator can move us, and a region change sends a new grant for the same call.
-        let Some(call) = self.call.as_mut().filter(|c| c.acc == acc) else { return };
-        self.waiting_call = None;
-        if let Some(v) = call.voice.take() { v.leave() }
-        self.serial += 1;
-        call.serial = self.serial;
-        call.channel = g.channel.clone();
-        call.feeds.clear();
-        call.watching.clear();
-        call.frames.clear();
-        call.big = None;
-        call.sharing = false;
-        let s = &self.store.data;
-        let o = Options { mute: call.muted, deaf: call.deaf, noise_suppression: s.noise_suppression, echo_cancellation: s.echo_cancellation, auto_gain: s.auto_gain, mic: s.mic.clone(), speaker: s.speaker.clone(), share_fps: s.share_fps, share_height: s.share_height, share_audio: s.share_audio, devices: std::env::var_os("RUSTY_LOBBY_NO_AUDIO").is_none() };
-        let serial = self.serial;
-        let _rt = rt().enter();
-        let (v, mut rx) = Voice::join(g.url, g.token, g.e2ee_key, o);
-        v.show_video(self.video_on);
-        call.voice = Some(v);
-        platform::call_started(&g.channel);
-        rt().spawn(async move {
-            // If the window is busy, a new frame replaces the wait instead of queueing behind it.
-            let busy = Arc::new(AtomicBool::new(false));
-            while let Some(e) = rx.recv().await {
-                if matches!(e, VEvent::Frame(..)) {
-                    if busy.swap(true, Ordering::AcqRel) { continue }
-                    let b = busy.clone();
-                    post(move |a| { b.store(false, Ordering::Release); a.on_voice(serial, e) });
-                } else {
-                    post(move |a| a.on_voice(serial, e));
-                }
-            }
-        });
-        self.render();
-    }
-
-    fn on_voice(&mut self, serial: u64, e: VEvent) {
-        let Some(c) = self.call.as_mut().filter(|c| c.serial == serial) else { return };
-        match e {
-            VEvent::Connected { mic } => {
-                c.state = "Connected".into();
-                if let Err(m) = mic { c.muted = true; self.toast(&format!("You can listen but not talk: {m}")) }
-                self.tell_voice();
-            }
-            VEvent::Reconnecting => c.state = "Reconnecting…".into(),
-            VEvent::Ended(why) => { self.end_call(); if let Some(w) = why { self.toast(&w) } }
-            VEvent::Speaking(s) => c.speaking = s.into_iter().collect(),
-            VEvent::FeedOn(u, f) => {
-                c.feeds.insert((u.clone(), f));
-                // Cameras show by themselves; screens wait to be opened.
-                if f == Feed::Camera { if let Some(v) = &c.voice { v.watch(&u, f, true) } }
-            }
-            VEvent::FeedOff(u, f) => {
-                let k = (u.clone(), f);
-                c.feeds.remove(&k);
-                c.frames.remove(&k);
-                if f == Feed::Screen { c.watching.remove(&u); }
-                if c.big.as_ref() == Some(&k) { c.big = None; self.set_full(false) }
-            }
-            VEvent::Frame(u, f, p) => {
-                let img = slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(&p.rgba, p.width, p.height));
-                let k = (u, f);
-                let first = !c.frames.contains_key(&k);
-                if c.big.as_ref() == Some(&k) { self.ui.set_big_pic(img.clone()); }
-                c.frames.insert(k.clone(), img);
-                // The big picture is set directly; the grid only matters when it's on screen.
-                if !first && c.big.is_some() { return }
-                if self.ui.get_page() != "call" { return }
-                return self.render_call();
-            }
-            VEvent::Sharing(on) => { c.sharing = on; if !on { platform::share_stopped() } self.tell_voice() }
-            VEvent::Problem(m) => self.toast(&m),
-        }
-        self.render_side();
-        self.render_call();
-    }
-
-    fn tell_voice(&mut self) {
-        if let Some(c) = &self.call {
-            if let Some(cl) = self.client(c.acc) { cl.voice_update(c.muted, c.deaf, false, c.sharing) }
-        }
-    }
-
     pub fn end_call(&mut self) {
         self.waiting_call = None;
         let Some(c) = self.call.take() else { return };
@@ -1123,7 +1011,7 @@ impl App {
         self.render_call();
     }
 
-    fn set_full(&mut self, on: bool) {
+    pub fn set_full(&mut self, on: bool) {
         self.ui.window().set_fullscreen(on);
     }
 
@@ -1346,6 +1234,12 @@ impl App {
                 self.render_call()
             }
             "share" => self.share(),
+            "camera" => self.toggle_camera(),
+            "hand" => self.hand(),
+            "call-menu" => self.call_menu(),
+            "noise-menu" => self.noise_menu(),
+            "camera-menu" => self.camera_menu(),
+            "battery" => platform::allow_battery(),
             "watch" => {
                 let u = a.to_string();
                 if let Some(c) = &mut self.call { if let Some(v) = &c.voice { v.watch(&u, Feed::Screen, true) } c.watching.insert(u.clone()); c.big = Some((u, Feed::Screen)) }
@@ -1404,6 +1298,10 @@ impl App {
                         if let Some(l) = rl_core::fluxer::handoff_poll(&http, &i, &h).await? { return Ok(l) }
                     }
                 }, move |a, r| { if r.is_err() && a.login.serial == n { a.ui.set_add_step(0) } a.finish_login(n, net, r) })
+            }
+            "open-web" => {
+                let (http, host) = (self.http.clone(), self.host.clone());
+                go(async move { rl_core::fluxer::discover(&http, Some(&host)).await }, |a, r| match r { Ok(i) => platform::open_url(&i.web), Err(e) => a.toast(&e.to_string()) })
             }
             "copy" => { platform::copy(a); self.toast("Copied") }
             "account-edit" => if let Ok(id) = a.parse() {
@@ -1486,6 +1384,7 @@ impl App {
                         Err(vault::Error::Other(m)) => x.toast(&m),
                         Err(_) => {}
                     }
+                    x.apply_stay();
                     x.settings_ui()
                 };
                 if self.vault.has_password() {
@@ -1519,6 +1418,8 @@ impl App {
     }
 
     pub fn went_away(&mut self) {
+        // Android closes the camera of an app that isn't on screen.
+        if cfg!(target_os = "android") { if let Some(v) = self.call.as_ref().filter(|c| c.filming).and_then(|c| c.voice.as_ref()) { v.camera(None) } }
         self.check_video();
         self.flush()
     }
@@ -1531,6 +1432,9 @@ impl App {
         self.run(acc, "", |c| async move { c.set_status(p, &t).await });
         self.render_side();
     }
+
+    /// On Android a separate process does this, and it can't open sign-ins that need a password.
+    pub fn apply_stay(&mut self) { platform::stay(self.store.data.stay && !(cfg!(target_os = "android") && self.vault.has_password())) }
 
     fn season(&mut self, s: Option<theme::Season>) {
         self.store.data.season_preview = s;
@@ -1554,18 +1458,31 @@ impl App {
             "effects" => s.seasonal_effects = on,
             "images" => s.load_images = on,
             "notify" => s.notifications = on,
-            "noise" => s.noise_suppression = on,
+            "stay" => s.stay = on,
             "echo" => s.echo_cancellation = on,
             "gain" => s.auto_gain = on,
             "audio" => s.share_audio = on,
             "scale" => s.font_scale = (s.font_scale + if v == "+" { 0.1 } else { -0.1 }).clamp(0.8, 1.6),
             _ => return,
         }
+        if k == "stay" { self.apply_stay() }
         self.save();
         self.apply_theme(on && matches!(k, "seasonal" | "effects"));
         self.settings_ui();
         self.render()
     }
+}
+
+/// What to show for a new message, or nothing when it isn't meant for us or we don't want to be disturbed.
+pub fn note(state: &State, presence: Presence, m: &Message) -> Option<(String, String)> {
+    let c = state.channels.get(&m.channel);
+    let private = c.is_some_and(|c| c.kind.is_private());
+    let blocked = state.users.get(&m.author).is_some_and(|u| u.relation == Relation::Blocked);
+    if m.author == state.me || blocked || matches!(presence, Presence::Dnd | Presence::Focus) || !(private || m.mentions.contains(&state.me)) { return None }
+    let who = m.author_name.clone().unwrap_or_else(|| state.display_name(c.and_then(|c| c.server.as_deref()), &m.author));
+    let title = match c { Some(c) if !private => format!("{who} in #{}", c.name), _ => who };
+    let text = if m.content.is_empty() { "Sent an attachment".into() } else { rl_core::markup::preview(&m.content, &render::Look { state, server: None, accent: 0 }) };
+    Some((title, text))
 }
 
 /// Replaces the longest known name at each `@`, `#` or `:`, leaving code alone.

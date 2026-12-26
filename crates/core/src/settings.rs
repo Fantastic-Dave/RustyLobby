@@ -22,6 +22,29 @@ impl std::fmt::Debug for Account {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Noise {
+    Off,
+    Basic,
+    Light,
+    Strong,
+}
+
+impl Noise {
+    pub const ALL: [(Noise, &'static str, &'static str); 4] = [
+        (Noise::Strong, "Strong", "Strong: only your voice"),
+        (Noise::Light, "Light", "Light: fans and hum, easy on the battery"),
+        (Noise::Basic, "Basic", "Basic: the usual filter in browsers"),
+        (Noise::Off, "Off", "Off: for music"),
+    ];
+}
+
+impl Default for Noise {
+    /// Strong uses about four times the battery of Light.
+    fn default() -> Self { if cfg!(target_os = "android") { Noise::Light } else { Noise::Strong } }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -40,11 +63,18 @@ pub struct Settings {
     pub load_images: bool,
     pub notifications: bool,
     pub font_scale: f32,
-    pub noise_suppression: bool,
+    pub noise: Noise,
+    /// Version 0.1's on and off switch, read once.
+    #[serde(skip_serializing)]
+    noise_suppression: Option<bool>,
     pub echo_cancellation: bool,
     pub auto_gain: bool,
     pub mic: String,
     pub speaker: String,
+    /// Which camera, empty for the first.
+    pub camera: String,
+    /// Keeps receiving messages after the window is closed.
+    pub stay: bool,
     pub share_fps: u32,
     pub share_height: u32,
     pub share_audio: bool,
@@ -52,7 +82,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, font_scale: 1.0, noise_suppression: true, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), share_fps: 30, share_height: 1080, share_audio: true }
+        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, font_scale: 1.0, noise: Noise::default(), noise_suppression: None, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), camera: String::new(), stay: true, share_fps: 30, share_height: 1080, share_audio: true }
     }
 }
 
@@ -69,7 +99,10 @@ impl Store {
         let written = fs::read(&path).unwrap_or_default();
         let data = match written.as_slice() {
             [] => Settings::default(),
-            b => serde_json::from_slice(b).unwrap_or_else(|e| {
+            b => serde_json::from_slice::<Settings>(b).map(|mut s| {
+                if s.noise_suppression.take() == Some(false) { s.noise = Noise::Off }
+                s
+            }).unwrap_or_else(|e| {
                 // Keep the unreadable file: it may hold sign-ins worth rescuing.
                 log::error!("settings unreadable: {e}");
                 let _ = fs::rename(&path, dir.join("settings.broken.json"));
@@ -120,6 +153,10 @@ mod tests {
         assert_eq!(Store::open(&dir).data, s.data);
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(dir.join("settings.json")).unwrap().permissions()) & 0o777, 0o600);
+        fs::write(dir.join("settings.json"), r#"{"noise_suppression":false}"#).unwrap();
+        assert_eq!(Store::open(&dir).data.noise, Noise::Off);
+        fs::write(dir.join("settings.json"), r#"{"noise_suppression":true}"#).unwrap();
+        assert_eq!(Store::open(&dir).data.noise, Noise::default());
         fs::write(dir.join("settings.json"), "{oops").unwrap();
         assert_eq!(Store::open(&dir).data, Settings::default());
         assert!(dir.join("settings.broken.json").exists());

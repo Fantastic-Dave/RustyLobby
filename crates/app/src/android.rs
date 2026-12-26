@@ -8,12 +8,16 @@ use std::{cell::RefCell, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, O
 
 static VM: OnceLock<JavaVM> = OnceLock::new();
 static ACTIVITY: std::sync::Mutex<Option<GlobalRef>> = std::sync::Mutex::new(None);
+/// The service that runs without a window.
+static SERVICE: std::sync::Mutex<Option<GlobalRef>> = std::sync::Mutex::new(None);
 static DATA: OnceLock<PathBuf> = OnceLock::new();
+static STAY: AtomicBool = AtomicBool::new(false);
 static VISIBLE: AtomicBool = AtomicBool::new(true);
 
 type Then = Box<dyn FnOnce(&mut App, bool)>;
 thread_local! {
     static MIC: RefCell<Option<Then>> = const { RefCell::new(None) };
+    static CAMERA: RefCell<Option<Then>> = const { RefCell::new(None) };
     static SHARE: RefCell<Option<Then>> = const { RefCell::new(None) };
 }
 
@@ -23,10 +27,13 @@ fn android_main(a: slint::android::AndroidApp) {
     let _ = DATA.set(a.internal_data_path().unwrap_or_default());
     if let Err(e) = slint::android::init(a) { return log::error!("no window: {e}") }
     if let Err(e) = app::run() { log::error!("{e}") }
+    // Slint can only be started once in a process, so the next window gets a new one.
+    std::process::exit(0)
 }
 
 fn call(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<()>) {
-    let (Some(vm), Some(act)) = (VM.get(), ACTIVITY.lock().unwrap().clone()) else { return };
+    let on = ACTIVITY.lock().unwrap().clone().or_else(|| SERVICE.lock().unwrap().clone());
+    let (Some(vm), Some(act)) = (VM.get(), on) else { return };
     let Ok(mut env) = vm.attach_current_thread_permanently() else { return };
     let r = env.with_local_frame(16, |env| f(env, act.as_obj()));
     if let Err(e) = r {
@@ -51,13 +58,29 @@ fn text(name: &str, s: &[&str]) {
 pub fn data_dir() -> PathBuf { DATA.get().cloned().unwrap_or_default() }
 pub fn open_url(u: &str) { text("openUrl", &[u]) }
 pub fn copy(t: &str) { text("copy", &[t]) }
-pub fn notify(t: &str, b: &str) { if !visible() { text("notifyMessage", &[t, b]) } }
+/// The background service does this while it's on and the window isn't.
+pub fn notify(t: &str, b: &str) { if !visible() && !STAY.load(Ordering::Relaxed) { text("notifyMessage", &[t, b]) } }
 pub fn pick_files() { simple("pickFiles") }
 pub fn call_started(_: &str) { simple("callStarted") }
 pub fn call_ended() { simple("callEnded") }
 pub fn share_stopped() { simple("stopShare") }
 pub fn background() { simple("toBackground") }
 pub fn visible() -> bool { VISIBLE.load(Ordering::Relaxed) }
+
+pub fn ready(_: &crate::App) { app::later(|a| a.apply_stay()) }
+pub fn run(ui: &crate::App) -> Result<(), slint::PlatformError> { slint::ComponentHandle::run(ui) }
+pub fn stay(on: bool) {
+    STAY.store(on, Ordering::Relaxed);
+    call(|e, a| e.call_method(a, "stay", "(Z)V", &[JValue::Bool(on as jboolean)]).map(drop))
+}
+pub fn allow_battery() { simple("allowBattery") }
+pub fn camera_stopped() { simple("stopCamera") }
+
+pub fn before_camera(id: &str, then: impl FnOnce(&mut App, bool) + 'static) {
+    CAMERA.with_borrow_mut(|m| *m = Some(Box::new(then)));
+    let front = id != "back";
+    call(|e, a| e.call_method(a, "startCamera", "(Z)V", &[JValue::Bool(front as jboolean)]).map(drop));
+}
 
 pub fn with_mic(then: impl FnOnce(&mut App, bool) + 'static) {
     MIC.with_borrow_mut(|m| *m = Some(Box::new(then)));
@@ -92,6 +115,45 @@ extern "system" fn Java_app_rustylobby_MainActivity_nativeVisible(_: JNIEnv, _: 
 #[no_mangle]
 extern "system" fn Java_app_rustylobby_MainActivity_nativeMic(_: JNIEnv, _: JClass, ok: jboolean) {
     app::post(move |a| if let Some(f) = MIC.with_borrow_mut(Option::take) { f(a, ok != 0) });
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_MainActivity_nativeCamera(_: JNIEnv, _: JClass, ok: jboolean) {
+    app::post(move |a| if let Some(f) = CAMERA.with_borrow_mut(Option::take) { f(a, ok != 0) });
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_CameraFeed_nativeLost(mut env: JNIEnv, _: JClass, m: JString) {
+    if let Ok(m) = env.get_string(&m).map(String::from) { rl_voice::android_lost(m) }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_CameraFeed_nativePicture(env: JNIEnv, _: JClass, y: JByteBuffer, u: JByteBuffer, v: JByteBuffer, ys: jint, cs: jint, step: jint, w: jint, h: jint, turn: jint) {
+    let plane = |b: &JByteBuffer| {
+        let (p, n) = (env.get_direct_buffer_address(b).ok()?, env.get_direct_buffer_capacity(b).ok()?);
+        // SAFETY: Java holds the picture open until this returns, and `n` is its real size.
+        (!p.is_null()).then(|| unsafe { std::slice::from_raw_parts(p as *const u8, n) })
+    };
+    let (Some(y), Some(u), Some(v)) = (plane(&y), plane(&u), plane(&v)) else { return };
+    if [ys, cs, step, w, h].iter().any(|n| *n <= 0) { return }
+    rl_voice::android_frame(y, u, v, ys as usize, cs as usize, step as usize, w as u32, h as u32, turn)
+}
+
+/// In the background service's own process: sign in and show notifications from here.
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_StayService_nativeWatch(mut env: JNIEnv, service: JObject, dir: JString) -> jboolean {
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("RustyLobby"));
+    if let Ok(vm) = env.get_java_vm() { let _ = VM.set(vm); }
+    *SERVICE.lock().unwrap() = env.new_global_ref(service).ok();
+    let Ok(dir) = env.get_string(&dir).map(String::from) else { return 0 };
+    crate::watch::start(&PathBuf::from(dir), &Keys, |t, b| text("notifyMessage", &[t, b])) as jboolean
+}
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_StayService_nativeUnwatch(_: JNIEnv, _: JClass) {
+    crate::watch::stop();
+    *SERVICE.lock().unwrap() = None;
 }
 
 #[no_mangle]

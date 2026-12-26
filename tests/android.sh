@@ -11,7 +11,7 @@ sudo chmod 666 /dev/kvm
 export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p "$ANDROID_AVD_HOME"
 yes 2>/dev/null | "$bin/sdkmanager" "$image" emulator platform-tools > /dev/null || true
 echo no | "$bin/avdmanager" create avd -n phone -k "$image" -d pixel_6 --force
-"$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
+"$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -camera-front emulated -camera-back emulated -no-boot-anim -no-snapshot -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
 emulator=$!
 python3 tests/mock/mock.py > /tmp/mock.log 2>&1 &
 for _ in $(seq 150); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; kill -0 $emulator 2>/dev/null || break; sleep 2; done
@@ -69,3 +69,47 @@ adb shell dumpsys meminfo $app | grep -E "TOTAL PSS" || true
 p=$(adb shell pidof $app | tr -d '\r'); a=$(adb shell cat /proc/$p/stat | awk '{print $14+$15}'); sleep 20; b=$(adb shell cat /proc/$p/stat | awk '{print $14+$15}')
 echo "CPU while idle: $((b - a)) hundredths of a second in 20 s"
 adb logcat -d | grep -E "RustyLobby|AndroidRuntime" | tail -30 || true
+
+# ---- your own camera, in a direct call: that needs no media server
+adb shell settings put system user_rotation 0; sleep 4
+say() { curl -s -XPOST localhost:9100/say -d "$1"; }
+px() { python3 -c "print(round($1 * $(adb shell wm density | grep -o '[0-9]*' | tail -1) / 160))"; }
+top=$(adb shell dumpsys window displays | grep -oE 'statusBars[^,]*frame=\[0,0\]\[[0-9]+,[0-9]+\]' | head -1 | grep -oE '[0-9]+\]$' | tr -d ']'); top=${top:-$(px 24)}
+nav=$(adb shell dumpsys window displays | grep -oE 'navigationBars[^,]*frame=\[0,[0-9]+\]' | head -1 | grep -oE '[0-9]+\]$' | tr -d ']'); nav=${nav:-$((2400 - $(px 24)))}
+echo "screen between $top and $nav"
+say '{"direct":true,"ring":true}'; sleep 3; drawn "ringing"
+adb shell input tap $((540 + $(px 155))) $((top + $(px 49))); sleep 4; drawn "asking before a direct call"
+adb shell input tap $((540 + $(px 80))) $(( (top + nav) / 2 + $(px 38) )); sleep 5; drawn "in the call"
+curl -s localhost:9100/log | grep -q '"p2p": true' || fail "didn't join the direct call"
+# Mute, deafen, camera, share, more, leave. 52 wide and at most 12 apart.
+gap=$(python3 -c "w=1080*160/$(adb shell wm density | grep -o '[0-9]*' | tail -1); b=min(52,(w-28-48)/7); print(round((b+min(12,max(4,(w-28-7*b)/6)))/2*10)/10)")
+adb shell input tap $((540 - $(px "$gap"))) $((nav - $(px 40))); sleep 8
+alive "with the camera on"; drawn "camera"
+adb shell dumpsys media.camera | grep -E "Client package|Package|Device [0-9]+ is open" | head -5
+adb shell dumpsys media.camera | grep -q "app.rustylobby" || fail "the camera isn't in use"
+cp /tmp/screen.png /tmp/a.png; sleep 1; drawn "camera a moment later"
+python3 -c "
+from PIL import Image, ImageChops
+d = ImageChops.difference(Image.open('/tmp/a.png').convert('RGB'), Image.open('/tmp/screen.png').convert('RGB')).getbbox()
+print('ok: the picture moves' if d else 'the picture stands still'); assert d" || fail "the camera picture doesn't move"
+adb shell input keyevent HOME; sleep 4
+adb shell dumpsys media.camera | grep -E "Device [0-9]+ is open|Client package: app.rustylobby" && fail "the camera stayed on after leaving the app" || echo "ok: camera off once the app isn't on screen"
+
+# ---- messages after the window is gone
+note() { adb shell dumpsys notification --noredact | grep -c "$1" || true; }
+stay() { adb shell ps -A | grep "$app:stay" || true; }
+[ -n "$(stay)" ] || fail "the background service isn't running"
+main() { adb shell ps -A | awk -v n=$app '{ sub(/\r/, "") } $NF == n { print $2 }'; }
+adb shell am force-stop $app 2>/dev/null; adb shell am start -W -n $app/.MainActivity; sleep 10
+n=$(signed_in); adb shell kill -9 $(main); sleep 8
+[ -z "$(main)" ] || fail "the window's process should be gone"
+[ -n "$(stay)" ] || fail "the background service died with the window"
+[ "$(signed_in)" != "$n" ] || fail "the background service didn't sign in"
+say '{"user":"102","channel":"700","text":"are you there"}'; say '{"user":"102","channel":"601","text":"not for you"}'; sleep 3
+[ "$(note 'are you there')" -gt 0 ] || fail "no notification without the window"
+[ "$(note 'not for you')" = 0 ] || fail "a notification for someone else's message"
+echo "ok: notified with the app closed"
+adb shell dumpsys meminfo $app:stay | grep -E "TOTAL PSS" || true
+adb shell am start -W -n $app/.MainActivity; sleep 10; alive "opened again"; drawn "opened again"
+adb logcat -d | grep -E "RustyLobby|AndroidRuntime" | tail -30 || true
+

@@ -1,0 +1,90 @@
+package app.rustylobby;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Binder;
+import android.os.Build;
+import android.os.IBinder;
+
+/**
+ * Notifications without the window. Runs in a small process of its own, which signs in and does nothing
+ * else. While the window is on screen it's bound to this service, and this side stays signed out.
+ */
+public class StayService extends Service {
+    static { System.loadLibrary("rusty_lobby"); }
+
+    /** The window is on screen. Android also clears this if the window's process dies. */
+    private boolean bound;
+
+    private native boolean nativeWatch(String dir);
+    private static native void nativeUnwatch();
+
+    /** `shown`: the window is on screen and about to bind. */
+    static void start(Context c, boolean shown) {
+        try { c.startForegroundService(new Intent(c, StayService.class).putExtra("shown", shown)); }
+        // Android can refuse this from the background. It starts with the next opening instead.
+        catch (IllegalStateException | SecurityException e) { android.util.Log.w("RustyLobby", e); }
+    }
+
+    static void stop(Context c) { c.stopService(new Intent(c, StayService.class)); }
+
+    private void watch() { if (!nativeWatch(getFilesDir().getPath())) stopSelf(); }
+
+    @Override public IBinder onBind(Intent i) { bound = true; nativeUnwatch(); return new Binder(); }
+    @Override public void onRebind(Intent i) { bound = true; nativeUnwatch(); }
+    @Override public boolean onUnbind(Intent i) { bound = false; watch(); return true; }
+
+    @Override public int onStartCommand(Intent i, int flags, int id) {
+        channels(this);
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new Notification.Builder(this, "stay").setSmallIcon(R.drawable.ic_note).setContentTitle(getString(R.string.connected)).setContentIntent(open).setOngoing(true).setShowWhen(false).build();
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            else startForeground(2, n);
+        } catch (RuntimeException e) { android.util.Log.w("RustyLobby", e); stopSelf(); return START_NOT_STICKY; }
+        if (!bound && (i == null || !i.getBooleanExtra("shown", false))) watch();
+        return START_STICKY;
+    }
+
+    static void channels(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("messages", c.getString(R.string.channel_messages), NotificationManager.IMPORTANCE_HIGH));
+        nm.createNotificationChannel(new NotificationChannel("call", c.getString(R.string.channel_call), NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("stay", c.getString(R.string.channel_stay), NotificationManager.IMPORTANCE_MIN));
+    }
+
+    private static int last = 99;
+
+    static synchronized void show(Context c, String title, String body) {
+        PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
+        // What a message says stays off the lock screen unless the person allows that in Android's settings.
+        Notification hidden = new Notification.Builder(c, "messages").setSmallIcon(R.drawable.ic_note).setContentTitle(c.getString(R.string.new_message)).build();
+        Notification n = new Notification.Builder(c, "messages").setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(body)
+            .setStyle(new Notification.BigTextStyle().bigText(body)).setContentIntent(open).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden).build();
+        last = 100 + (last - 99) % 40;
+        // Hidden without a word if the person turned notifications off.
+        c.getSystemService(NotificationManager.class).notify(last, n);
+    }
+
+    // Called from Rust, by the same names as on the window.
+    byte[] seal(byte[] d) { return Keys.seal(d); }
+    byte[] unseal(byte[] d) { return Keys.unseal(d); }
+    void notifyMessage(String title, String body) { show(this, title, body); }
+
+    @Override public void onDestroy() { nativeUnwatch(); super.onDestroy(); }
+
+    /** After the phone restarts or the app updates. */
+    public static class Boot extends BroadcastReceiver {
+        @Override public void onReceive(Context c, Intent i) {
+            String a = i.getAction();
+            if (Intent.ACTION_BOOT_COMPLETED.equals(a) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) StayService.start(c, false);
+        }
+    }
+}

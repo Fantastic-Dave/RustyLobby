@@ -35,7 +35,7 @@ def body(req): return req.json() if req.can_read_body else asyncio.sleep(0, {})
 FU = {i: {"id": i, "username": n, "discriminator": "0001", "global_name": g, "avatar": "a"+i, "avatar_color": None, "flags": 0} for i, n, g in [("101","dave","Dave"),("102","mira","Mira"),("103","kestrel","Kestrel"),("104","tomo","Tomo"),("105","jules","Jules")]}
 G = "500"
 FC = [{"id":"600","guild_id":G,"type":4,"name":"Lounge","position":0},{"id":"601","guild_id":G,"type":0,"name":"general","topic":"Anything goes, spoilers in tags","position":0,"parent_id":"600"},{"id":"602","guild_id":G,"type":0,"name":"clips","position":1,"parent_id":"600"},{"id":"603","guild_id":G,"type":5,"name":"announcements","position":2,"parent_id":"600"},
-      {"id":"610","guild_id":G,"type":4,"name":"Voice","position":1},{"id":"611","guild_id":G,"type":2,"name":"Squad","position":0,"parent_id":"610"},{"id":"612","guild_id":G,"type":2,"name":"AFK","position":1,"parent_id":"610"}]
+      {"id":"610","guild_id":G,"type":4,"name":"Voice","position":1},{"id":"611","guild_id":G,"type":2,"name":"Squad","position":0,"parent_id":"610"},{"id":"613","guild_id":G,"type":13,"name":"Town hall","position":0,"parent_id":"610"},{"id":"614","guild_id":G,"type":2,"name":"Direct line","position":0,"parent_id":"610"},{"id":"612","guild_id":G,"type":2,"name":"AFK","position":1,"parent_id":"610"}]
 DM = {"id":"700","type":1,"recipients":[FU["102"]]}
 FM = {}
 def fmsg(ch, u, text, mins, **k):
@@ -49,12 +49,13 @@ fmsg("601","102","Screenshot from last night", 40, attachments=[{"id":"1","filen
 fmsg("601","103","<@101> you joining? The boss is ||the dog|| by the way\n```rust\nfn main() { println!(\"gg\"); }\n```", 12, mentions=[FU["101"]])
 fmsg("601","104","", 8, poll={"question":{"text":"Which map first?"},"answers":[{"answer_id":1,"poll_media":{"text":"Harbour"}},{"answer_id":2,"poll_media":{"text":"Old Mill"}}],"expiry":iso(ago(-600)),"allow_multiselect":False,"results":{"is_finalized":False,"total_votes":5,"answer_counts":[{"id":1,"count":3},{"id":2,"count":2}]}})
 fmsg("700","102","hey, got a sec for a call?", 5)
-fws = set(); captchas = {}; fvoice = {}
+DIRECT = {"614"}; fws = set(); captchas = {}; fvoice = {}
 async def fsend(t, d, only=None):
     for w in list(fws):
         if only is None or w is only: w.s += 1; await w.send_json({"op": 0, "t": t, "s": w.s, "d": d})
 def member(u, roles=()): return {"user": FU[u], "nick": None, "avatar": None, "roles": list(roles), "joined_at": iso(ago(9999)), "mute": False, "deaf": False}
 def vs(u, ch, conn, **k): return {"guild_id": G, "channel_id": ch, "user_id": u, "connection_id": conn, "session_id": "s", "mute": False, "deaf": False, "self_mute": False, "self_deaf": False, "self_video": False, "self_stream": False, "suppress": False, **k}
+fvoice["c104"] = vs("104","613","c104"); fvoice["c102"] = vs("102","613","c102",suppress=True,request_to_speak_timestamp="2026-01-01T00:00:00Z")
 fvoice["c103"] = vs("103","611","c103"); fvoice["c105"] = vs("105","611","c105", self_mute=True)
 def ready():
     for c in FC: c["last_message_id"] = FM[c["id"]][-1]["id"] if c["id"] in FM else None
@@ -87,9 +88,11 @@ async def fgw(req):
                 if x: await fsend("VOICE_STATE_UPDATE", {**x, "channel_id": None})
             else:
                 new = c is None; c = c or f"conn{flake()}"
-                fvoice[c] = vs("101", d["channel_id"], c, self_mute=d.get("self_mute"), self_deaf=d.get("self_deaf"), self_stream=d.get("self_stream")); fvoice[c]["guild_id"] = d.get("guild_id")
+                if new and d["channel_id"] in DIRECT and d.get("p2p") is not True: await w.send_json({"op":12,"d":{"code":"VOICE_P2P_CONSENT_REQUIRED","message":"x"}}); continue
+                fvoice[c] = vs("101", d["channel_id"], c, self_mute=d.get("self_mute"), self_deaf=d.get("self_deaf"), self_stream=d.get("self_stream"), self_video=d.get("self_video"), p2p=d["channel_id"] in DIRECT, suppress=d["channel_id"] == "613"); fvoice[c]["guild_id"] = d.get("guild_id")
                 await fsend("VOICE_STATE_UPDATE", fvoice[c])
-                if new: await fsend("VOICE_SERVER_UPDATE", {"token": lk(f"user_101_{c}", "f"+d["channel_id"]), "endpoint": "ws://127.0.0.1:7880", "connection_id": c, "channel_id": d["channel_id"]}, w)
+                if new and d["channel_id"] in DIRECT: await fsend("VOICE_SERVER_UPDATE", {"p2p":True,"ice_servers":[{"urls":["stun:127.0.0.1:3478"]}],"connection_id":c,"channel_id":d["channel_id"]}, w)
+                elif new: await fsend("VOICE_SERVER_UPDATE", {"token": lk(f"user_101_{c}", "f"+d["channel_id"]), "endpoint": "ws://127.0.0.1:7880", "connection_id": c, "channel_id": d["channel_id"]}, w)
     fws.discard(w); return w
 async def flogin(req):
     b = await req.json(); t = req.headers.get("X-Captcha-Token")
@@ -129,6 +132,16 @@ async def fapi(req):
     if "reactions" in s: 
         e = s[5].split(":"); await fsend("MESSAGE_REACTION_ADD" if m == "PUT" else "MESSAGE_REACTION_REMOVE", {"channel_id":s[1],"message_id":s[3],"user_id":"101","emoji":{"name":e[0],"id":e[1] if len(e)>1 else None}}); return web.Response(status=204)
     if "answers" in s: await fsend("MESSAGE_POLL_VOTE_ADD", {"channel_id":s[1],"message_id":s[3],"user_id":"101","answer_id":data["answer_ids"][0]}); return web.Response(status=204)
+    if s[0] == "guilds" and s[2:3] == ["voice-states"] and m == "PATCH":
+        for c, x in fvoice.items():
+            if x["user_id"] != ("101" if s[3] == "@me" else s[3]) or x["channel_id"] != data["channel_id"]: continue
+            inv = not x["suppress"] and x.get("request_to_speak_timestamp"); r = data.get("request_to_speak_timestamp", 0)
+            if data.get("suppress") is True: x.update(suppress=True, request_to_speak_timestamp=None)
+            elif data.get("suppress") is False: x.update(suppress=False, request_to_speak_timestamp=None if s[3] == "@me" else iso(ago(0)))
+            elif r is None: x.update(suppress=False if inv else x["suppress"], request_to_speak_timestamp=None)
+            elif r: x.update(request_to_speak_timestamp=r)
+            await fsend("VOICE_STATE_UPDATE", x)
+        return web.Response(status=204)
     if p == "/search/messages": return web.json_response({"messages":[x for x in FM[data["channel_id"][0]] if data["content"].lower() in x["content"].lower()][-25:],"total":1})
     if p == "/users/@me": return web.json_response(FU["101"])
     return web.Response(status=204)
@@ -140,6 +153,7 @@ async def log(_): return web.json_response(LOG)
 async def ftalk(req):
     a = await req.json(); u = a["user"]
     if a.get("type"): await fsend("TYPING_START", {"channel_id":a["channel"],"user_id":u}); return web.Response()
+    if a.get("direct"): DIRECT.add("700")
     if a.get("ring"): await fsend("CALL_CREATE", {"channel_id":"700","message_id":"1","region":None,"ringing":["101"],"voice_states":[{**vs("102","700","cx"),"guild_id":None}]}); return web.Response()
     if a.get("stream"): fvoice["c103"]["self_stream"] = True; await fsend("VOICE_STATE_UPDATE", fvoice["c103"]); return web.Response()
     if a.get("drop"):

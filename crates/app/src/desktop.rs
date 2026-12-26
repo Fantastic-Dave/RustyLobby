@@ -1,7 +1,8 @@
 //! What Windows and Linux do for the app.
 
 use rl_core::FilePart;
-use std::path::PathBuf;
+use slint::ComponentHandle;
+use std::{cell::RefCell, path::PathBuf, sync::atomic::{AtomicBool, Ordering}};
 
 /// Windows Credential Manager or the Linux desktop's keyring holds the vault's key.
 pub struct Keys;
@@ -57,7 +58,6 @@ pub fn open_url(url: &str) {
 
 pub fn copy(text: &str) {
     // Linux clipboards belong to the running program, so it has to stay alive.
-    use std::cell::RefCell;
     thread_local!(static CLIP: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) });
     CLIP.with_borrow_mut(|c| {
         if c.is_none() { *c = arboard::Clipboard::new().ok() }
@@ -101,7 +101,104 @@ pub fn before_share(then: impl FnOnce(&mut crate::app::App, bool) + 'static) {
 
 pub fn background() {}
 
-pub fn visible() -> bool { true }
+static VISIBLE: AtomicBool = AtomicBool::new(true);
+
+/// False while the window is closed and only the icon near the clock is left.
+pub fn visible() -> bool { VISIBLE.load(Ordering::Relaxed) }
+
+/// Desktops ask for the camera themselves, or not at all.
+pub fn before_camera(_: &str, then: impl FnOnce(&mut crate::app::App, bool) + 'static) {
+    crate::app::later(move |a| then(a, true));
+}
+pub fn camera_stopped() {}
+pub fn allow_battery() {}
+
+thread_local!(static TRAY: RefCell<Option<crate::Tray>> = const { RefCell::new(None) });
+
+/// Shows or removes the icon near the clock.
+pub fn stay(on: bool) {
+    TRAY.with_borrow_mut(|t| {
+        if !on { *t = None; return }
+        if t.is_some() { return }
+        match crate::Tray::new() {
+            Ok(n) => {
+                n.on_open(|| crate::app::later(show));
+                n.on_quit(|| { let _ = slint::quit_event_loop(); });
+                *t = Some(n);
+            }
+            Err(e) => log::warn!("tray icon: {e}"),
+        }
+    });
+}
+
+fn show(a: &mut crate::app::App) {
+    VISIBLE.store(true, Ordering::Relaxed);
+    let _ = a.ui.show();
+    a.ui.window().set_minimized(false);
+    use slint::winit_030::WinitWindowAccessor;
+    a.ui.window().with_winit_window(|w| w.focus_window());
+    a.came_back();
+}
+
+pub fn ready(ui: &crate::App) {
+    static TOLD: AtomicBool = AtomicBool::new(false);
+    crate::app::later(|a| a.apply_stay());
+    ui.window().on_close_requested(|| {
+        let mut keep = false;
+        crate::app::with(|a| {
+            keep = a.store.data.stay;
+            if !keep { return }
+            VISIBLE.store(false, Ordering::Relaxed);
+            a.went_away();
+            if !TOLD.swap(true, Ordering::Relaxed) { notify("Rusty Lobby is still running", "Messages keep coming in. Quit it from the icon near the clock, or turn this off in Settings.") }
+        });
+        if !keep { let _ = slint::quit_event_loop(); }
+        slint::CloseRequestResponse::HideWindow
+    });
+}
+
+pub fn run(ui: &crate::App) -> Result<(), slint::PlatformError> {
+    ui.show()?;
+    let r = slint::run_event_loop_until_quit();
+    TRAY.with_borrow_mut(|t| *t = None);
+    r
+}
+
+/// True when this is the only copy running with these files. Otherwise the running one shows its
+/// window: two at once would fight over the saved sign-ins, and a hidden one couldn't be found again.
+#[cfg(target_os = "linux")]
+pub fn only_one() -> bool {
+    use std::os::unix::net::{UnixListener, UnixStream};
+    // This folder belongs to the user alone, and is in memory. Systems without one use the settings folder.
+    let path = match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|d| d.is_dir()) {
+        Some(d) => d.join(format!("rusty-lobby-{:08x}.sock", tag())),
+        None => { let d = data_dir(); let _ = std::fs::create_dir_all(&d); d.join("running.sock") }
+    };
+    if UnixStream::connect(&path).is_ok() { return false }
+    let _ = std::fs::remove_file(&path);
+    if let Ok(l) = UnixListener::bind(&path) {
+        std::thread::spawn(move || for c in l.incoming() { if c.is_ok() { crate::app::post(show) } });
+    }
+    true
+}
+
+#[cfg(windows)]
+pub fn only_one() -> bool {
+    use windows_sys::Win32::{Foundation::{GetLastError, ERROR_ALREADY_EXISTS}, System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE}};
+    let name: Vec<u16> = format!("Local\\RustyLobby-{:08x}\0", tag()).encode_utf16().collect();
+    // SAFETY: the name ends in a zero, and the handle lives as long as the process.
+    unsafe {
+        let e = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
+        if e.is_null() { return true }
+        if GetLastError() == ERROR_ALREADY_EXISTS { SetEvent(e); return false }
+        let e = e as usize;
+        std::thread::spawn(move || while WaitForSingleObject(e as _, INFINITE) == 0 { crate::app::post(show) });
+    }
+    true
+}
+
+/// Tells separate data folders apart.
+fn tag() -> u32 { data_dir().to_string_lossy().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) }
 
 #[cfg(test)]
 mod tests {

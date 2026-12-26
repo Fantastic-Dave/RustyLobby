@@ -247,5 +247,23 @@ mod tests {
         let c = cameras();
         println!("{c:?}");
         assert!(!c.is_empty());
+        // Every format this app reads, on the first camera.
+        let (ready, open) = tokio::sync::oneshot::channel();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (s, id) = (stop.clone(), c[0].id.clone());
+        let source = livekit::webrtc::video_source::native::NativeVideoSource::new(livekit::webrtc::video_source::VideoResolution { width: 1280, height: 720 }, false);
+        let lens = Lens { source, tx, preview: std::sync::Arc::new(AtomicBool::new(true)), shown: std::time::Instant::now() };
+        let t = std::thread::spawn(move || film(&id, lens, &s, ready));
+        let r = open.blocking_recv();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        stop.store(true, Ordering::Relaxed);
+        t.join().unwrap().unwrap();
+        r.unwrap();
+        let mut n = 0;
+        let mut colours = std::collections::HashSet::new();
+        while let Ok(crate::Event::Frame(_, _, f)) = rx.try_recv() { n += 1; colours.extend(f.rgba.chunks_exact(4).step_by(97).map(|p| [p[0] / 32, p[1] / 32, p[2] / 32])) }
+        println!("{n} pictures, {} colours", colours.len());
+        assert!(n > 10 && colours.len() > 4);
     }
 }

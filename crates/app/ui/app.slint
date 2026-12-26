@@ -8,7 +8,7 @@ export struct ServerItem { key: string, name: string, initials: string, icon: im
 export struct ChannelItem { id: string, name: string, kind: int, unread: bool, mentions: int, selected: bool, note: string, avatar: image, has-avatar: bool, initials: string, presence: int, speaking: bool, muted: bool, deaf: bool, live: bool, closed: bool }
 export struct MenuItem { id: string, label: string, danger: bool }
 export struct FormField { label: string, value: string, secret: bool, hint: string }
-export struct TileItem { id: string, name: string, avatar: image, has-avatar: bool, initials: string, speaking: bool, muted: bool, deaf: bool, live: bool, camera: bool, pic: image, has-pic: bool, feed: string, watching: bool }
+export struct TileItem { id: string, name: string, avatar: image, has-avatar: bool, initials: string, speaking: bool, muted: bool, deaf: bool, live: bool, hand: bool, camera: bool, pic: image, has-pic: bool, feed: string, watching: bool }
 export struct ThemeItem { id: string, name: string, a: color, b: color, c: color, text: color, selected: bool }
 export struct AccountItem { id: string, name: string, net: string, note: string }
 export struct ApiItem { index: int, method: string, path: string, title: string, group: string }
@@ -99,12 +99,26 @@ component Tile inherits Rectangle {
         x: 8px; y: p.live && !p.watching ? 8px : root.height - 34px; height: 26px; width: min(root.width - 16px, nl.preferred-width); border-radius: 7px; background: #000000b0;
         nl := HorizontalLayout {
             padding-left: 8px; padding-right: 8px; spacing: 5px;
-            if p.muted: VerticalLayout { alignment: center; Icon { tint: white; source: @image-url("icons/mic-off.svg"); width: 13px; height: 13px; } }
+            if p.hand: VerticalLayout { alignment: center; Icon { tint: Theme.warn; source: @image-url("icons/hand.svg"); width: 15px; height: 15px; accessible-label: "Hand raised"; } }
+            if p.muted && !p.hand: VerticalLayout { alignment: center; Icon { tint: white; source: @image-url("icons/mic-off.svg"); width: 13px; height: 13px; } }
             if p.deaf: VerticalLayout { alignment: center; Icon { tint: white; source: @image-url("icons/ear-off.svg"); width: 13px; height: 13px; } }
             Text { text: p.name; color: white; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
         }
     }
     Rectangle { border-radius: 12px; border-width: p.speaking ? 3px : 0px; border-color: Theme.good; }
+}
+
+export component Tray inherits SystemTrayIcon {
+    icon: @image-url("icons/app.svg");
+    tooltip: "Rusty Lobby";
+    title: "Rusty Lobby";
+    callback open();
+    callback quit();
+    clicked => { root.open(); }
+    Menu {
+        MenuItem { title: "Open Rusty Lobby"; activated => { root.open(); } }
+        MenuItem { title: "Quit"; activated => { root.quit(); } }
+    }
 }
 
 export component App inherits Window {
@@ -159,6 +173,9 @@ export component App inherits Window {
     in property <bool> muted;
     in property <bool> deaf;
     in property <bool> sharing;
+    in property <bool> filming;
+    /// 0 speaking, 1 listening, 2 hand up, 3 invited to speak.
+    in property <int> stage-role;
     in property <string> big-id;
     in property <image> big-pic;
     in property <string> big-name;
@@ -189,7 +206,8 @@ export component App inherits Window {
     in property <string> season-now;
     in property <bool> set-images;
     in property <bool> set-notify;
-    in property <bool> set-noise;
+    in property <string> set-noise;
+    in property <bool> set-stay;
     in property <bool> set-echo;
     in property <bool> set-gain;
     in property <bool> set-audio;
@@ -285,13 +303,13 @@ export component App inherits Window {
                             TouchArea { mouse-cursor: pointer; clicked => { root.page = "call"; root.chat-open = true; } }
                             VerticalLayout {
                                 padding: 8px; padding-left: 14px; spacing: 2px;
-                                Text { text: root.call-state; color: root.call-state == "Connected" ? Theme.good : Theme.warn; font-size: Theme.small; font-weight: 700; }
+                                Text { text: root.call-state; color: root.call-state == "Connected" || root.call-state == "Connected, direct" ? Theme.good : Theme.warn; font-size: Theme.small; font-weight: 700; }
                                 Text { text: root.call-name; color: Theme.text; font-size: Theme.small; overflow: elide; }
                                 HorizontalLayout {
                                     spacing: 6px; alignment: start;
-                                    IconButton { size: 38px; icon: root.muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg"); tint: root.muted ? Theme.danger : Theme.text; label: root.muted ? "Unmute" : "Mute"; clicked => { root.act("mute", "", ""); } }
+                                    if root.stage-role == 0: IconButton { size: 38px; icon: root.muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg"); tint: root.muted ? Theme.danger : Theme.text; label: root.muted ? "Unmute" : "Mute"; clicked => { root.act("mute", "", ""); } }
                                     IconButton { size: 38px; icon: root.deaf ? @image-url("icons/ear-off.svg") : @image-url("icons/ear.svg"); tint: root.deaf ? Theme.danger : Theme.text; label: root.deaf ? "Undeafen" : "Deafen"; clicked => { root.act("deafen", "", ""); } }
-                                    IconButton { size: 38px; icon: root.sharing ? @image-url("icons/screen-off.svg") : @image-url("icons/screen.svg"); tint: root.sharing ? Theme.good : Theme.text; label: root.sharing ? "Stop sharing" : "Share screen"; clicked => { root.act("share", "", ""); } }
+                                    if root.stage-role == 0: IconButton { size: 38px; icon: root.sharing ? @image-url("icons/screen-off.svg") : @image-url("icons/screen.svg"); tint: root.sharing ? Theme.good : Theme.text; label: root.sharing ? "Stop sharing" : "Share screen"; clicked => { root.act("share", "", ""); } }
                                     IconButton { size: 38px; icon: @image-url("icons/hangup.svg"); tint: Theme.danger; label: "Leave call"; clicked => { root.act("leave", "", ""); } }
                                 }
                             }
@@ -424,12 +442,17 @@ export component App inherits Window {
                         }
                     }
                 }
-                HorizontalLayout {
-                    padding: 14px; spacing: 12px; alignment: center;
-                    IconButton { size: 52px; fill: Theme.card; icon: root.muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg"); tint: root.muted ? Theme.danger : Theme.text; label: root.muted ? "Unmute" : "Mute"; clicked => { root.act("mute", "", ""); } }
-                    IconButton { size: 52px; fill: Theme.card; icon: root.deaf ? @image-url("icons/ear-off.svg") : @image-url("icons/ear.svg"); tint: root.deaf ? Theme.danger : Theme.text; label: root.deaf ? "Undeafen" : "Deafen"; clicked => { root.act("deafen", "", ""); } }
-                    IconButton { size: 52px; fill: Theme.card; icon: root.sharing ? @image-url("icons/screen-off.svg") : @image-url("icons/screen.svg"); tint: root.sharing ? Theme.good : Theme.text; label: root.sharing ? "Stop sharing" : "Share screen"; clicked => { root.act("share", "", ""); } }
-                    IconButton { size: 52px; fill: #c0353a; icon: @image-url("icons/hangup.svg"); tint: white; label: "Leave call"; clicked => { root.act("leave", "", ""); } }
+                bar := HorizontalLayout {
+                    // Seven buttons have to fit a narrow phone.
+                    property <length> b: min(52px, (root.width - 28px - 6 * 8px) / 7);
+                    padding: 14px; spacing: min(12px, max(4px, (root.width - 28px - 7 * bar.b) / 6)); alignment: center;
+                    if root.stage-role == 0: IconButton { size: bar.b; fill: Theme.card; icon: root.muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg"); tint: root.muted ? Theme.danger : Theme.text; label: root.muted ? "Unmute" : "Mute"; clicked => { root.act("mute", "", ""); } }
+                    if root.stage-role > 0: IconButton { size: bar.b; fill: root.stage-role == 1 ? Theme.card : Theme.accent; icon: @image-url("icons/hand.svg"); tint: root.stage-role == 1 ? Theme.text : Theme.on-accent; label: root.stage-role == 1 ? "Raise your hand" : root.stage-role == 2 ? "Lower your hand" : "Accept and speak"; clicked => { root.act("hand", "", ""); } }
+                    IconButton { size: bar.b; fill: Theme.card; icon: root.deaf ? @image-url("icons/ear-off.svg") : @image-url("icons/ear.svg"); tint: root.deaf ? Theme.danger : Theme.text; label: root.deaf ? "Undeafen" : "Deafen"; clicked => { root.act("deafen", "", ""); } }
+                    if root.stage-role == 0: IconButton { size: bar.b; fill: Theme.card; icon: root.filming ? @image-url("icons/camera.svg") : @image-url("icons/camera-off.svg"); tint: root.filming ? Theme.good : Theme.text; label: root.filming ? "Turn the camera off" : "Turn the camera on"; clicked => { root.act("camera", "", ""); } }
+                    if root.stage-role == 0: IconButton { size: bar.b; fill: Theme.card; icon: root.sharing ? @image-url("icons/screen-off.svg") : @image-url("icons/screen.svg"); tint: root.sharing ? Theme.good : Theme.text; label: root.sharing ? "Stop sharing" : "Share screen"; clicked => { root.act("share", "", ""); } }
+                    IconButton { size: bar.b; fill: Theme.card; icon: @image-url("icons/more.svg"); tint: Theme.text; label: "More"; clicked => { root.act("call-menu", "", ""); } }
+                    IconButton { size: bar.b; fill: #c0353a; icon: @image-url("icons/hangup.svg"); tint: white; label: "Leave call"; clicked => { root.act("leave", "", ""); } }
                 }
             }
 
@@ -450,7 +473,7 @@ export component App inherits Window {
                             spacing: 12px;
                             if root.add-net == 0: VerticalLayout { spacing: 6px;
                                 Btn { text: "Approve on another device"; primary: true; enabled: !root.busy; clicked => { root.act("handoff", host.value, ""); } }
-                                Text { text: "Shows a code to enter in Fluxer where you're already signed in. Your password never touches this app."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; horizontal-alignment: center; }
+                                Text { text: "Shows a code to enter in Fluxer, in your browser or on another device. Works with passkeys and single sign-on, and your password never touches this app."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; horizontal-alignment: center; }
                                 Text { text: "or use your password"; color: Theme.muted; font-size: Theme.small; horizontal-alignment: center; height: 26px; vertical-alignment: bottom; }
                             }
                             em := Field { label: root.add-net == 0 ? "Email or username" : "Email"; accepted => { pw.focus(); } }
@@ -472,9 +495,9 @@ export component App inherits Window {
                         }
                         if root.add-step == 3: VerticalLayout {
                             spacing: 12px;
-                            Text { text: "Enter this code in Fluxer on a device that's signed in"; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+                            Text { text: "Enter this code in Fluxer where you're signed in. Not signed in anywhere? Open Fluxer below and sign in the way you always do, passkeys included."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
                             Rectangle { height: 64px; border-radius: 10px; background: Theme.card; Text { text: root.add-code; color: Theme.text; font-size: 26px; font-weight: 800; letter-spacing: 2px; } }
-                            Btn { text: "Copy code"; clicked => { root.act("copy", root.add-code, ""); } }
+                            HorizontalLayout { spacing: 8px; Btn { text: "Copy code"; horizontal-stretch: 1; clicked => { root.act("copy", root.add-code, ""); } } Btn { text: "Open Fluxer"; primary: true; horizontal-stretch: 1; clicked => { root.act("open-web", "", ""); } } }
                             Btn { text: "Start again"; clicked => { root.act("add-reset", "", ""); } }
                         }
                         if root.add-note != "": Text { text: root.add-note; color: Theme.danger; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
@@ -534,18 +557,22 @@ export component App inherits Window {
                     Rectangle { height: 8px; }
                     Section { text: "Chat"; }
                     Toggle { label: "Load pictures"; note: "Turn off to save data."; on: root.set-images; toggled(b) => { root.act("set", "images", b ? "1" : ""); } }
-                    Toggle { label: "Notifications"; note: "For direct messages and mentions while the app is running."; on: root.set-notify; toggled(b) => { root.act("set", "notify", b ? "1" : ""); } }
+                    Toggle { label: "Notifications"; note: "For direct messages and mentions."; on: root.set-notify; toggled(b) => { root.act("set", "notify", b ? "1" : ""); } }
+                    Toggle { label: root.desktop ? "Keep running when I close the window" : "Stay connected when the app is closed"; note: root.desktop ? "Notifications keep coming. The icon near the clock opens or quits the app." : "Notifications keep coming. Android shows a small notice while this is on, and it uses some battery. Doesn't work with an app password."; on: root.set-stay; toggled(b) => { root.act("set", "stay", b ? "1" : ""); } }
+                    if !root.desktop && root.set-stay: Btn { text: "Let it run in battery saving"; clicked => { root.act("battery", "", ""); } }
 
                     Rectangle { height: 8px; }
                     Section { text: "Voice and screen sharing"; }
                     if root.desktop: HorizontalLayout { Text { text: "Microphone"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-mic; max-width: 260px; clicked => { root.act("mic-menu", "", ""); } } }
                     if root.desktop: HorizontalLayout { Text { text: "Speakers"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-speaker; max-width: 260px; clicked => { root.act("speaker-menu", "", ""); } } }
-                    Toggle { label: "Noise suppression"; on: root.set-noise; toggled(b) => { root.act("set", "noise", b ? "1" : ""); } }
+                    HorizontalLayout { spacing: 8px; Text { text: "Camera"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: "Choose"; clicked => { root.act("camera-menu", "", ""); } } }
+                    HorizontalLayout { spacing: 8px; Text { text: "Noise cancelling"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-noise; clicked => { root.act("noise-menu", "", ""); } } }
+                    Text { text: "Runs on this device. Your voice isn't sent anywhere else for it."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
                     Toggle { label: "Echo cancellation"; on: root.set-echo; toggled(b) => { root.act("set", "echo", b ? "1" : ""); } }
                     Toggle { label: "Even out my volume"; on: root.set-gain; toggled(b) => { root.act("set", "gain", b ? "1" : ""); } }
                     HorizontalLayout { Text { text: "Screen quality"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-quality; clicked => { root.act("quality-menu", "", ""); } } }
-                    Toggle { label: "Share sound with the screen"; note: "Works on Android and Windows. Leaves the call itself out, so nobody hears an echo."; on: root.set-audio; toggled(b) => { root.act("set", "audio", b ? "1" : ""); } }
-                    Text { text: "Voice settings apply the next time you join."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+                    Toggle { label: "Share sound with the screen"; note: "Leaves the call itself out, so nobody hears an echo."; on: root.set-audio; toggled(b) => { root.act("set", "audio", b ? "1" : ""); } }
+                    Text { text: "Noise cancelling and the camera change right away. The rest applies the next time you join."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
 
                     Rectangle { height: 8px; }
                     Section { text: "Everything else"; }

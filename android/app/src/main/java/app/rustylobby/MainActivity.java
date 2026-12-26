@@ -1,25 +1,25 @@
 package app.rustylobby;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.NativeActivity;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.IBinder;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.provider.OpenableColumns;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 
@@ -27,61 +27,35 @@ import java.io.InputStream;
 public class MainActivity extends NativeActivity {
     static { System.loadLibrary("rusty_lobby"); }
 
-    private static final int FILES = 1, SHARE = 2, MIC = 3, NOTIFY = 4;
+    private static final int FILES = 1, SHARE = 2, MIC = 3, NOTIFY = 4, CAMERA = 5;
     private static final int MAX_FILE = 100 * 1024 * 1024;
-    private int shareHeight, shareFps, noteId = 100;
+    private int shareHeight, shareFps;
     private boolean shareAudio;
 
     private native void nativeInit(android.content.Context context);
     static native void nativeVisible(boolean on);
     static native void nativeMic(boolean ok);
+    static native void nativeCamera(boolean ok);
     static native void nativeShare(boolean ok);
     static native void nativeFile(String name, String mime, byte[] data);
     static native void nativeProblem(String message);
 
     @Override protected void onCreate(Bundle state) {
         nativeInit(getApplicationContext());
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("messages", getString(R.string.channel_messages), NotificationManager.IMPORTANCE_HIGH));
-        nm.createNotificationChannel(new NotificationChannel("call", getString(R.string.channel_call), NotificationManager.IMPORTANCE_LOW));
+        StayService.channels(this);
         super.onCreate(state);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
     }
 
     @Override protected void onResume() { super.onResume(); nativeVisible(true); }
+    @Override protected void onStart() { super.onStart(); shown = true; bind(); }
+    @Override protected void onStop() { shown = false; unbind(); if (staying) StayService.start(this, false); super.onStop(); }
+    @Override protected void onDestroy() { CameraFeed.stop(); unbind(); super.onDestroy(); }
     @Override protected void onPause() { nativeVisible(false); super.onPause(); }
 
-    private static javax.crypto.SecretKey vaultKey() throws Exception {
-        java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
-        ks.load(null);
-        if (ks.containsAlias("vault")) return (javax.crypto.SecretKey) ks.getKey("vault", null);
-        javax.crypto.KeyGenerator g = javax.crypto.KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        g.init(new KeyGenParameterSpec.Builder("vault", KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
-        return g.generateKey();
-    }
-
-    /** The IV, then the encrypted key. Null when the phone's key storage fails. */
-    byte[] seal(byte[] data) {
-        try {
-            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(javax.crypto.Cipher.ENCRYPT_MODE, vaultKey());
-            byte[] iv = c.getIV(), body = c.doFinal(data), out = new byte[12 + body.length];
-            if (iv.length != 12) return null;
-            System.arraycopy(iv, 0, out, 0, 12);
-            System.arraycopy(body, 0, out, 12, body.length);
-            return out;
-        } catch (Exception e) { android.util.Log.e("RustyLobby", "seal", e); return null; }
-    }
-
-    byte[] unseal(byte[] data) {
-        try {
-            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(javax.crypto.Cipher.DECRYPT_MODE, vaultKey(), new javax.crypto.spec.GCMParameterSpec(128, data, 0, 12));
-            return c.doFinal(data, 12, data.length - 12);
-        } catch (Exception e) { android.util.Log.e("RustyLobby", "unseal", e); return null; }
-    }
+    byte[] seal(byte[] d) { return Keys.seal(d); }
+    byte[] unseal(byte[] d) { return Keys.unseal(d); }
 
     void toBackground() { runOnUiThread(() -> moveTaskToBack(true)); }
 
@@ -96,13 +70,48 @@ public class MainActivity extends NativeActivity {
         runOnUiThread(() -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", text)));
     }
 
-    void notifyMessage(String title, String body) {
-        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, "messages").setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(body)
-            .setStyle(new Notification.BigTextStyle().bigText(body)).setContentIntent(open).setAutoCancel(true).build();
-        // Hidden without a word if the person turned notifications off.
-        getSystemService(NotificationManager.class).notify(noteId = 100 + (noteId - 99) % 40, n);
+    void notifyMessage(String title, String body) { StayService.show(this, title, body); }
+
+    private boolean staying, shown, bound;
+    private final ServiceConnection link = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName n, IBinder b) { }
+        @Override public void onServiceDisconnected(ComponentName n) { }
+    };
+
+    /** Tells the background service that the window is on screen, so it stays signed out. */
+    private void bind() { if (staying && shown && !bound) bound = bindService(new Intent(this, StayService.class), link, 0); }
+    private void unbind() { if (bound) unbindService(link); bound = false; }
+
+    void stay(boolean on) {
+        runOnUiThread(() -> {
+            staying = on;
+            if (on) { StayService.start(this, shown); bind(); } else { unbind(); StayService.stop(this); }
+        });
     }
+
+    /** Without this, Android holds messages back while the phone sleeps. */
+    @SuppressLint("BatteryLife")
+    void allowBattery() {
+        runOnUiThread(() -> {
+            if (getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) { nativeProblem(getString(R.string.battery_done)); return; }
+            try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
+            catch (ActivityNotFoundException e) { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+        });
+    }
+
+    private boolean wantFront;
+
+    void startCamera(boolean front) {
+        wantFront = front;
+        runOnUiThread(() -> {
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) film();
+            else requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA);
+        });
+    }
+
+    private void film() { CameraFeed.start(this, wantFront); nativeCamera(true); }
+
+    void stopCamera() { runOnUiThread(CameraFeed::stop); }
 
     void pickFiles() {
         runOnUiThread(() -> {
@@ -119,7 +128,9 @@ public class MainActivity extends NativeActivity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
-        if (code == MIC) nativeMic(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+        boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (code == MIC) nativeMic(ok);
+        if (code == CAMERA) { if (ok) film(); else nativeCamera(false); }
     }
 
     void callStarted() {

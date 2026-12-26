@@ -1,7 +1,7 @@
 //! State to what's on screen. Lists are patched row by row, so only what changed is redrawn.
 
 use crate::{app::{key, Acc, App, Context}, *};
-use rl_core::{markup::{self, Kind, Names}, theme, Channel, ChannelKind, MediaKind, Message, Net, Presence, Relation, State};
+use rl_core::{StageRole, markup::{self, Kind, Names}, theme, Channel, ChannelKind, MediaKind, Message, Net, Presence, Relation, State};
 use rl_voice::Feed;
 use slint::{Color, Image, Model, ModelRc, StyledText, VecModel};
 use std::{hash::{DefaultHasher, Hash, Hasher}, rc::Rc};
@@ -139,15 +139,17 @@ impl App {
 
         let call = self.call.as_ref().map(|c| {
             let name = self.acc(c.acc).and_then(|a| { let ch = a.state.channels.get(&c.channel)?; let s = ch.server.as_ref().and_then(|s| a.state.servers.get(s)).map(|s| format!(" · {}", s.name)); Some(format!("{}{}", a.state.channel_name(ch), s.unwrap_or_default())) }).unwrap_or_default();
-            (name, c.state.clone(), c.muted, c.deaf, c.sharing)
+            (name, if c.direct { format!("{}, direct", c.state) } else { c.state.clone() }, c.muted, c.deaf, c.sharing, c.filming, match c.role { StageRole::Speaker => 0, StageRole::Audience => 1, StageRole::HandUp => 2, StageRole::Invited => 3 })
         });
         self.ui.set_in_call(call.is_some());
-        if let Some((n, s, m, d, sh)) = call {
+        if let Some((n, s, m, d, sh, f, r)) = call {
             self.ui.set_call_name(n.into());
             self.ui.set_call_state(s.into());
             self.ui.set_muted(m);
             self.ui.set_deaf(d);
             self.ui.set_sharing(sh);
+            self.ui.set_filming(f);
+            self.ui.set_stage_role(r);
         }
     }
 
@@ -433,11 +435,13 @@ impl App {
                     let name = a.state.display_name(server.as_deref(), &v.user);
                     let mine = v.user == a.state.me;
                     let live = !mine && c.feeds.contains(&(v.user.clone(), Feed::Screen));
+                    let hand = v.stage == StageRole::HandUp;
+                    let name = if v.stage == StageRole::Invited { format!("{name}, invited") } else { name };
                     let feed = if c.frames.contains_key(&(v.user.clone(), Feed::Screen)) { Feed::Screen } else { Feed::Camera };
                     let pic = c.frames.get(&(v.user.clone(), feed)).cloned();
                     tiles.push((TileItem {
                         id: v.user.as_str().into(), initials: initials(&name).into(), name: if mine { format!("{name} (you)") } else { name }.into(), speaking: c.speaking.contains(&v.user),
-                        muted: if mine { c.muted } else { v.mute }, deaf: if mine { c.deaf } else { v.deaf }, live, camera: v.video, has_pic: pic.is_some(), pic: pic.unwrap_or_default(), feed: if feed == Feed::Screen { "screen" } else { "camera" }.into(), watching: c.watching.contains(&v.user), ..Default::default()
+                        muted: if mine { c.muted } else { v.mute }, deaf: if mine { c.deaf } else { v.deaf }, live, hand, camera: v.video, has_pic: pic.is_some(), pic: pic.unwrap_or_default(), feed: if feed == Feed::Screen { "screen" } else { "camera" }.into(), watching: c.watching.contains(&v.user), ..Default::default()
                     }, a.state.avatar(server.as_deref(), &v.user)));
                 }
                 if let Some((u, _)) = &c.big { big = (u.clone(), a.state.display_name(server.as_deref(), u)) }
@@ -470,7 +474,8 @@ impl App {
         }.into());
         ui.set_set_images(s.load_images);
         ui.set_set_notify(s.notifications);
-        ui.set_set_noise(s.noise_suppression);
+        ui.set_set_noise(rl_core::settings::Noise::ALL.iter().find(|n| n.0 == s.noise).map_or("", |n| n.1).into());
+        ui.set_set_stay(s.stay);
         ui.set_set_echo(s.echo_cancellation);
         ui.set_set_gain(s.auto_gain);
         ui.set_set_audio(s.share_audio);
