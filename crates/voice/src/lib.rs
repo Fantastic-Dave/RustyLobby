@@ -1,6 +1,7 @@
 //! Voice, video and screen sharing over LiveKit, which both networks use.
 
 mod camera;
+mod formats;
 mod media;
 mod mesh;
 mod mic;
@@ -224,6 +225,7 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
         for t in p.track_publications().values() { consider(user_of(p.identity().as_str()), t, &tx) }
     }
 
+    formats::announce(&room);
     let result = loop {
         tokio::select! {
             c = cmds.recv() => match match c { Some(c) => media.handle(c).await, None => Some(Cmd::Leave) } {
@@ -275,7 +277,9 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
                     if now != speaking { speaking = now.clone(); let _ = tx.send(Event::Speaking(now)); }
                 }
                 Some(RoomEvent::Reconnecting) => { let _ = tx.send(Event::Reconnecting); }
-                Some(RoomEvent::Reconnected) => { let _ = tx.send(Event::Connected { mic: Ok(()) }); }
+                // Newcomers haven't heard it yet.
+                Some(RoomEvent::ParticipantConnected(_)) => formats::announce(&room),
+                Some(RoomEvent::Reconnected) => { formats::announce(&room); let _ = tx.send(Event::Connected { mic: Ok(()) }); }
                 Some(RoomEvent::Disconnected { reason }) => break match reason {
                     DisconnectReason::ClientInitiated => Ok(()),
                     DisconnectReason::DuplicateIdentity => Err("You joined this call from another device".into()),

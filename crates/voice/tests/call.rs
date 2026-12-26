@@ -100,3 +100,20 @@ async fn camera() {
     a.leave();
     b.leave();
 }
+
+/// Fluxer's apps read this from the data channel.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn announces_formats() {
+    let url = "ws://127.0.0.1:7880";
+    let (_, mut events) = livekit::Room::connect(url, &token("formats", "watcher"), Default::default()).await.unwrap();
+    let (a, _ra) = Voice::join(url.into(), token("formats", "user_111_conn"), None, Options { devices: false, ..Default::default() });
+    let m = timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(livekit::RoomEvent::DataReceived { payload, topic: Some(t), .. }) = events.recv().await { if t == "fluxer.rtc.codec-negotiation.v1" { break serde_json::from_slice::<serde_json::Value>(&payload).unwrap() } }
+        }
+    }).await.unwrap();
+    assert_eq!(m["op"], 1);
+    assert!(m["d"]["codecs"].as_array().unwrap().iter().any(|c| c["name"] == "VP8" && c["decode"] == true));
+    a.leave();
+}
