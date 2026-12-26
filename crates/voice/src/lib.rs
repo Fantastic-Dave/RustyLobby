@@ -45,6 +45,8 @@ pub struct Options {
     pub share_fps: u32,
     pub share_height: u32,
     pub share_audio: bool,
+    /// The most pixels a picture may have, screen or camera. 0 is no limit.
+    pub max_pixels: u32,
     /// In the audience of a stage, where nothing may be sent.
     pub listen_only: bool,
     /// Off in tests, where there is no sound hardware.
@@ -53,7 +55,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { mute: false, deaf: false, noise: Noise::default(), echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), share_fps: 30, share_height: 1080, share_audio: true, listen_only: false, devices: true }
+        Options { mute: false, deaf: false, noise: Noise::default(), echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), share_fps: 30, share_height: 1080, share_audio: true, max_pixels: 0, listen_only: false, devices: true }
     }
 }
 

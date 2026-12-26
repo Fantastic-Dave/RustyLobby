@@ -51,6 +51,7 @@ impl App {
     }
 
     pub fn start_voice(&mut self, acc: u32, g: VoiceGrant) {
+        let max_pixels = self.acc(acc).and_then(|a| Some(a.client.as_ref()?.video_limit(&a.state.me))).unwrap_or(0);
         // A moderator can move us, and a region change sends a new grant for the same call.
         let Some(call) = self.call.as_mut().filter(|c| c.acc == acc) else { return };
         self.waiting_call = None;
@@ -67,7 +68,7 @@ impl App {
         call.connection = g.connection.clone();
         call.direct = g.direct.is_some();
         let s = &self.store.data;
-        let o = Options { mute: call.muted, deaf: call.deaf, noise: noise(s.noise), echo_cancellation: s.echo_cancellation, auto_gain: s.auto_gain, mic: s.mic.clone(), speaker: s.speaker.clone(), share_fps: s.share_fps, share_height: s.share_height, share_audio: s.share_audio, listen_only: call.role != StageRole::Speaker, devices: std::env::var_os("RUSTY_LOBBY_NO_AUDIO").is_none() };
+        let o = Options { max_pixels, mute: call.muted, deaf: call.deaf, noise: noise(s.noise), echo_cancellation: s.echo_cancellation, auto_gain: s.auto_gain, mic: s.mic.clone(), speaker: s.speaker.clone(), share_fps: s.share_fps, share_height: s.share_height, share_audio: s.share_audio, listen_only: call.role != StageRole::Speaker, devices: std::env::var_os("RUSTY_LOBBY_NO_AUDIO").is_none() };
         let serial = self.serial;
         let _rt = rt().enter();
         let (v, mut rx) = match g.direct {

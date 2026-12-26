@@ -271,7 +271,7 @@ mod tests {
             let stop = std::sync::Arc::new(AtomicBool::new(false));
             let (s, id) = (stop.clone(), c[0].id.clone());
             let source = livekit::webrtc::video_source::native::NativeVideoSource::new(livekit::webrtc::video_source::VideoResolution { width: 1280, height: 720 }, false);
-            let lens = Lens { source, tx, preview: std::sync::Arc::new(AtomicBool::new(true)), shown: std::time::Instant::now() };
+            let lens = Lens { source, tx, preview: std::sync::Arc::new(AtomicBool::new(true)), shown: std::time::Instant::now(), max_pixels: 0 };
             let t = std::thread::spawn(move || film_as(&id, lens, &s, ready, f));
             let r = open.await;
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;

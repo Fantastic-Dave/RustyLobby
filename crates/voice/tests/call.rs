@@ -117,3 +117,29 @@ async fn announces_formats() {
     assert!(m["d"]["codecs"].as_array().unwrap().iter().any(|c| c["name"] == "VP8" && c["decode"] == true));
     a.leave();
 }
+
+/// Stoat checks the size a picture is announced with, and removes the sender if it's over their account's limit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn announced_sizes_stay_within_the_limit() {
+    let url = "ws://127.0.0.1:7880";
+    let (_room, mut events) = livekit::Room::connect(url, &token("sizes", "watcher"), Default::default()).await.unwrap();
+    for limit in [1280 * 720, 1080 * 720] {
+        let (a, _ra) = Voice::join(url.into(), token("sizes", "01STOATUSER"), None, Options { devices: false, share_height: 1440, max_pixels: limit, ..Default::default() });
+        a.share(Some(Source { kind: SourceKind::Pattern, id: 0, title: String::new() }));
+        a.camera(Some(rl_voice::PATTERN.into()));
+        let mut seen = 0;
+        timeout(Duration::from_secs(20), async {
+            while seen < 2 {
+                if let Some(livekit::RoomEvent::TrackPublished { publication, .. }) = events.recv().await {
+                    let d = publication.dimension();
+                    println!("{:?} {}x{}", publication.source(), d.0, d.1);
+                    assert!(d.0 > 0 && d.0 * d.1 <= limit);
+                    seen += 1;
+                }
+            }
+        }).await.unwrap();
+        a.leave();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}

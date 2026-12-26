@@ -44,15 +44,25 @@ pub(crate) struct Sharing {
 struct VideoSink {
     source: NativeVideoSource,
     max_height: u32,
+    max_pixels: u32,
 }
 
-/// The limit is on the short side, so an upright phone keeps its sharpness.
-pub(crate) fn shrink(mut b: I420Buffer, max: u32) -> I420Buffer {
-    let (w, h) = (b.width(), b.height());
-    let short = w.min(h);
-    if short <= max { return b }
-    let k = |x: u32| ((x as u64 * max as u64 / short as u64) as u32 & !1).max(2);
-    b.scale(k(w) as i32, k(h) as i32)
+/// The size to send. `short` limits the short side, so an upright phone keeps its sharpness, and `pixels` the
+/// whole picture, where 0 is no limit.
+pub(crate) fn fit(w: u32, h: u32, short: u32, pixels: u32) -> (u32, u32) {
+    let small = |w: u32, h: u32| w.min(h) <= short && (pixels == 0 || w as u64 * h as u64 <= pixels as u64);
+    if w == 0 || h == 0 || small(w, h) { return (w, h) }
+    let mut k = short as f64 / w.min(h) as f64;
+    if pixels > 0 { k = k.min((pixels as f64 / (w as f64 * h as f64)).sqrt()) }
+    // Just enough to keep 1280 from coming out as 1279.99.
+    let even = |x: u32| ((x as f64 * k + 1e-6) as u32 & !1).max(2);
+    (even(w), even(h))
+}
+
+pub(crate) fn shrink(mut b: I420Buffer, short: u32, pixels: u32) -> I420Buffer {
+    let (w, h) = fit(b.width(), b.height(), short, pixels);
+    if (w, h) == (b.width(), b.height()) { return b }
+    b.scale(w as i32, h as i32)
 }
 
 impl VideoSink {
@@ -68,19 +78,21 @@ impl VideoSink {
             let f = if rgba { yuv_helper::abgr_to_i420 } else { yuv_helper::argb_to_i420 };
             f(data, stride, y, sy, u, su, v, sv, w as i32, h as i32);
         }
-        let b = shrink(b, self.max_height);
+        let b = shrink(b, self.max_height, self.max_pixels);
         self.source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, b));
     }
 }
 
 impl Sharing {
     pub async fn start(out: &Out, what: Source, o: &Options) -> Result<Self, String> {
-        let source = NativeVideoSource::new(VideoResolution { width: o.share_height * 16 / 9, height: o.share_height }, true);
-        let po = TrackPublishOptions { source: TrackSource::Screenshare, video_codec: VideoCodec::VP8, video_encoding: Some(crate::share_encoding(o.share_height, o.share_fps)), simulcast: false, ..Default::default() };
+        // Stoat throws people out of the call for announcing more than their account may send.
+        let (width, height) = fit(o.share_height * 16 / 9 & !1, o.share_height, o.share_height, o.max_pixels);
+        let source = NativeVideoSource::new(VideoResolution { width, height }, true);
+        let po = TrackPublishOptions { source: TrackSource::Screenshare, video_codec: VideoCodec::VP8, video_encoding: Some(crate::share_encoding(height, o.share_fps)), simulcast: false, ..Default::default() };
         let video = out.video(source.clone(), po).await.map_err(|e| format!("Couldn't share the screen: {e}"))?;
         let stop = Arc::new(AtomicBool::new(false));
         let (end, done) = watch::channel(false);
-        let sink = VideoSink { source, max_height: o.share_height };
+        let sink = VideoSink { source, max_height: o.share_height, max_pixels: o.max_pixels };
 
         let mut audio = None;
         if o.share_audio && HAS_AUDIO && (o.devices || what.kind != SourceKind::Pattern) {
@@ -292,5 +304,24 @@ pub mod android {
     pub(super) fn clear() {
         VIDEO.lock().unwrap().take();
         AUDIO.lock().unwrap().take();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit;
+
+    #[test]
+    fn sizes_stay_within_the_limits() {
+        assert_eq!(fit(1920, 1080, 1080, 0), (1920, 1080));
+        assert_eq!(fit(1920, 1080, 1080, 1280 * 720), (1280, 720));
+        assert_eq!(fit(1280, 720, 1080, 1280 * 720), (1280, 720));
+        assert_eq!(fit(2560, 1440, 720, 0), (1280, 720));
+        // A tall phone, an ultrawide and a new account.
+        for (w, h, px) in [(1080, 2340, 1280 * 720), (3440, 1440, 1280 * 720), (1920, 1080, 1080 * 720), (1366, 768, 1080 * 720)] {
+            let (a, b) = fit(w, h, 1440, px);
+            assert!(a * b <= px && a * b > px * 97 / 100 && a % 2 == 0 && b % 2 == 0, "{a}x{b}");
+            assert!((a as f64 / b as f64 - w as f64 / h as f64).abs() < 0.02, "{a}x{b}");
+        }
     }
 }

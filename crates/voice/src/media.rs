@@ -133,7 +133,7 @@ impl Media {
             }
             Cmd::Camera(id) => {
                 if let Some(f) = self.filming.take() { f.stop(&self.out).await }
-                let r = match id { Some(id) => camera::Filming::start(&self.out, id, self.preview.clone(), self.tx.clone()).await.map(Some), None => Ok(None) };
+                let r = match id { Some(id) => camera::Filming::start(&self.out, id, self.preview.clone(), self.tx.clone(), self.opts.max_pixels).await.map(Some), None => Ok(None) };
                 match r {
                     Ok(f) => { self.filming = f; self.say(Event::Filming(self.filming.is_some())) }
                     Err(e) => { self.say(Event::Filming(false)); self.say(Event::Problem(e)) }

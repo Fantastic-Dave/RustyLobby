@@ -96,6 +96,11 @@ impl Client {
         match self { F(_) => Net::Fluxer, S(_) => Net::Stoat }
     }
 
+    /// The most pixels this account's video may have in a call. 0 is no limit.
+    pub fn video_limit(&self, me: &str) -> u32 {
+        match self { F(_) => 0, S(c) => c.video_limit(me) }
+    }
+
     fn rest(&self) -> &rest::Rest {
         match self { F(c) => &c.rest, S(c) => &c.rest }
     }

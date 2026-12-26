@@ -20,6 +20,29 @@ pub struct Instance {
     pub app: String,
     /// Voice server names, best first.
     pub nodes: Vec<String>,
+    pub video: VideoLimit,
+}
+
+/// How big a video each account may send, in pixels. Stoat removes people from the call for sending more.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoLimit {
+    new: u32,
+    usual: u32,
+    /// How long an account counts as new.
+    new_ms: i64,
+}
+
+impl VideoLimit {
+    fn read(limits: &Value) -> Self {
+        // Without an answer, these are what Stoat comes with.
+        let size = |v: &Value, or: u32| match arr(&v["video_resolution"]) { [w, h] => (w.as_u64().unwrap_or(0) * h.as_u64().unwrap_or(0)) as u32, _ => or };
+        VideoLimit { new: size(&limits["new_user"], 1080 * 720), usual: size(&limits["default"], 1280 * 720), new_ms: limits["global"]["new_user_hours"].as_i64().unwrap_or(72) * 3_600_000 }
+    }
+    /// 0 is no limit.
+    pub fn of(&self, user: &str, now: i64) -> u32 {
+        // An hour's margin, as clocks differ.
+        if now - ulid_ms(user) <= self.new_ms + 3_600_000 { self.new } else { self.usual }
+    }
 }
 
 pub async fn discover(http: &reqwest::Client, origin: Option<&str>) -> Result<Instance> {
@@ -40,6 +63,7 @@ pub async fn discover(http: &reqwest::Client, origin: Option<&str>) -> Result<In
                     files: s(&f["autumn"]["url"]).trim_end_matches('/').into(),
                     proxy: s(&f["january"]["url"]).trim_end_matches('/').into(),
                     nodes: arr(&f["livekit"]["nodes"]).iter().map(|n| s(&n["name"])).collect(),
+                    video: VideoLimit::read(&f["limits"]),
                     api,
                 });
             }
@@ -501,7 +525,12 @@ impl Mirror {
             t @ ("ChannelStartTyping" | "ChannelStopTyping") => vec![Event::Typing { channel: id(), user: user(), on: t == "ChannelStartTyping" }],
             "ChannelAck" => vec![Event::Read { channel: id(), last: s(&v["message_id"]), mentions: 0 }],
             "VoiceChannelJoin" => vec![Event::Voice { state: self.p.voice(&id(), &v["state"]), joined: true }, Event::Ring { channel: id(), from: String::new(), ringing: false }],
-            "VoiceChannelLeave" => vec![Event::Voice { state: VoiceState { user: user(), ..Default::default() }, joined: false }],
+            "VoiceChannelLeave" => {
+                let mut out = vec![Event::Voice { state: VoiceState { user: user(), ..Default::default() }, joined: false }];
+                // Only given when Stoat threw someone out.
+                if let Some(why) = os(&v["reason"]).filter(|_| user() == self.me) { out.push(Event::VoiceRefused(format!("Stoat ended your call: {}", why.replacen("User", "you", 1)))) }
+                out
+            }
             "VoiceChannelMove" => vec![Event::Voice { state: self.p.voice(&s(&v["to"]), &v["state"]), joined: true }],
             "UserVoiceStateUpdate" => {
                 let d = &v["data"];
@@ -600,6 +629,8 @@ impl Stoat {
         self.rest.call(Method::PATCH, "/users/@me", Some(body)).await.map(drop)
     }
 
+    pub fn video_limit(&self, me: &str) -> u32 { self.inst.video.of(me, now_ms()) }
+
     pub async fn voice_join(&self, channel: &str, ring: &[Id]) -> Result<VoiceGrant> {
         let mut last = ApiError::local("This server has no voice servers");
         for node in &self.inst.nodes {
@@ -685,6 +716,17 @@ async fn session(url: &str, token: &str, m: &mut Mirror, cmds: &mut UnboundedRec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_limits() {
+        let old = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let made = ulid_ms(old);
+        let v = VideoLimit::read(&json!({"global": {"new_user_hours": 72}, "new_user": {"video_resolution": [1080, 720]}, "default": {"video_resolution": [1920, 1080]}}));
+        assert_eq!((v.of(old, made + 3_600_000), v.of(old, made + 80 * 3_600_000)), (777_600, 2_073_600));
+        let none = VideoLimit::read(&Value::Null);
+        assert_eq!((none.of(old, made), none.of(old, i64::MAX / 2)), (777_600, 921_600));
+        assert_eq!(VideoLimit::read(&json!({"default": {"video_resolution": [0, 0]}})).usual, 0);
+    }
 
     fn mirror() -> Mirror {
         Mirror { p: Parse { files: "https://f".into(), proxy: "https://j".into(), api: "https://a".into() }, me: String::new(), users: HashMap::new(), servers: HashMap::new(), channels: HashMap::new(), members: HashMap::new(), emojis: HashMap::new() }

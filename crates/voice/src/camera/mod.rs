@@ -1,6 +1,6 @@
 //! Sending your own camera.
 
-use crate::{media::{Out, Sent}, share::shrink, turn, Event, Feed, Frame};
+use crate::{media::{Out, Sent}, share::{fit, shrink}, turn, Event, Feed, Frame};
 use livekit::{
     options::{TrackPublishOptions, VideoCodec, VideoEncoding},
     prelude::TrackSource,
@@ -42,6 +42,7 @@ pub(crate) struct Lens {
     tx: UnboundedSender<Event>,
     preview: Arc<AtomicBool>,
     shown: Instant,
+    max_pixels: u32,
 }
 
 const HEIGHT: u32 = 720;
@@ -49,7 +50,7 @@ const PREVIEW: u32 = 360;
 
 impl Lens {
     fn send(&mut self, b: I420Buffer, rotation: VideoRotation) {
-        let b = shrink(b, HEIGHT);
+        let b = shrink(b, HEIGHT, self.max_pixels);
         if self.preview.load(Ordering::Relaxed) && self.shown.elapsed() > Duration::from_millis(60) {
             self.shown = Instant::now();
             let (w, h) = (b.width(), b.height());
@@ -58,7 +59,7 @@ impl Lens {
             dy.copy_from_slice(sy);
             du.copy_from_slice(su);
             dv.copy_from_slice(sv);
-            let c = shrink(c, PREVIEW);
+            let c = shrink(c, PREVIEW, 0);
             let (w, h, (y, u, v), (ys, us, vs)) = (c.width(), c.height(), c.data(), c.strides());
             let mut rgba = vec![0u8; (w * h * 4) as usize];
             yuv_helper::i420_to_abgr(y, ys, u, us, v, vs, &mut rgba, w * 4, w as i32, h as i32);
@@ -76,11 +77,12 @@ impl Lens {
 
 impl Filming {
     /// `preview` follows whether the call is on screen.
-    pub async fn start(out: &Out, id: String, preview: Arc<AtomicBool>, tx: UnboundedSender<Event>) -> Result<Self, String> {
-        let source = NativeVideoSource::new(VideoResolution { width: HEIGHT * 16 / 9, height: HEIGHT }, false);
+    pub async fn start(out: &Out, id: String, preview: Arc<AtomicBool>, tx: UnboundedSender<Event>, max_pixels: u32) -> Result<Self, String> {
+        let (width, height) = fit(HEIGHT * 16 / 9, HEIGHT, HEIGHT, max_pixels);
+        let source = NativeVideoSource::new(VideoResolution { width, height }, false);
         let (say, mut done) = watch::channel(None);
         let stop = Arc::new(AtomicBool::new(false));
-        let lens = Lens { source: source.clone(), tx, preview, shown: Instant::now() - Duration::from_secs(1) };
+        let lens = Lens { source: source.clone(), tx, preview, shown: Instant::now() - Duration::from_secs(1), max_pixels };
         // The camera opens before anyone is told about it, so a busy one never shows as a black tile.
         let (ready, open) = tokio::sync::oneshot::channel();
         let s = stop.clone();
