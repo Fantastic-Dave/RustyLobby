@@ -19,4 +19,9 @@
     <string name="camera_busy">Another app is using the camera</string>
     <string name="camera_off">The camera is turned off for all apps on this phone</string>
     <string name="camera_failed">The camera didn\'t start</string>
+    <string name="unlock">Unlock Rusty Lobby</string>
+    <string name="unlock_set">Lock Rusty Lobby</string>
+    <string name="unlock_gone">Your phone\'s screen lock was removed or changed, so this can\'t open your sign-ins any more</string>
+    <string name="unlock_failed">This phone couldn\'t check your fingerprint</string>
+    <string name="open_me">Open Rusty Lobby to get messages again</string>
 </resources>

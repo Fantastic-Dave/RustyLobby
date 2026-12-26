@@ -12,6 +12,9 @@ import android.content.pm.ServiceInfo;
 import android.os.Binder;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.Parcel;
+import android.os.Process;
+import android.os.RemoteException;
 
 /**
  * Notifications without the window. Runs in a small process of its own, which signs in and does nothing
@@ -23,7 +26,8 @@ public class StayService extends Service {
     /** The window is on screen. Android also clears this if the window's process dies. */
     private boolean bound;
 
-    private native boolean nativeWatch(String dir);
+    /** 0: nothing to do. 1: running. 2: the app has to be unlocked first. */
+    private native int nativeWatch(String dir, byte[] key);
     private static native void nativeUnwatch();
 
     /** `shown`: the window is on screen and about to bind. */
@@ -35,9 +39,25 @@ public class StayService extends Service {
 
     static void stop(Context c) { c.stopService(new Intent(c, StayService.class)); }
 
-    private void watch() { if (!nativeWatch(getFilesDir().getPath())) stopSelf(); }
+    static final int KEY = 1;
+    /** Opens the sign-ins when there's a fingerprint or password lock. Only ever in memory. */
+    private volatile byte[] key;
+    private final Binder link = new Binder() {
+        @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+            if (code != KEY || getCallingUid() != Process.myUid()) return super.onTransact(code, data, reply, flags);
+            key = data.createByteArray();
+            return true;
+        }
+    };
 
-    @Override public IBinder onBind(Intent i) { bound = true; nativeUnwatch(); return new Binder(); }
+    private void watch() {
+        int r = nativeWatch(getFilesDir().getPath(), key);
+        // After a restart of the phone nobody has unlocked the app yet, and messages would just stop.
+        if (r == 2) show(this, getString(R.string.app_name), getString(R.string.open_me));
+        if (r != 1) stopSelf();
+    }
+
+    @Override public IBinder onBind(Intent i) { bound = true; nativeUnwatch(); return link; }
     @Override public void onRebind(Intent i) { bound = true; nativeUnwatch(); }
     @Override public boolean onUnbind(Intent i) { bound = false; watch(); return true; }
 

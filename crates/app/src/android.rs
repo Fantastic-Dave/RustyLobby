@@ -15,7 +15,9 @@ static STAY: AtomicBool = AtomicBool::new(false);
 static VISIBLE: AtomicBool = AtomicBool::new(true);
 
 type Then = Box<dyn FnOnce(&mut App, bool)>;
+type Finger = Box<dyn FnOnce(&mut App, Result<zeroize::Zeroizing<Vec<u8>>, String>)>;
 thread_local! {
+    static FINGER: RefCell<Option<Finger>> = const { RefCell::new(None) };
     static MIC: RefCell<Option<Then>> = const { RefCell::new(None) };
     static CAMERA: RefCell<Option<Then>> = const { RefCell::new(None) };
     static SHARE: RefCell<Option<Then>> = const { RefCell::new(None) };
@@ -73,6 +75,25 @@ pub fn stay(on: bool) {
     STAY.store(on, Ordering::Relaxed);
     call(|e, a| e.call_method(a, "stay", "(Z)V", &[JValue::Bool(on as jboolean)]).map(drop))
 }
+/// 0: no way to lock the app here. 1: only with the phone's screen lock. 2: with a fingerprint or face too.
+pub fn finger_state() -> i32 {
+    let mut n = 0;
+    call(|e, a| { n = e.call_method(a, "fingerState", "()I", &[])?.i()?; Ok(()) });
+    n
+}
+/// Shows Android's own fingerprint prompt, then wraps `data` (`lock`) or unwraps it. An empty error means cancelled.
+pub fn finger(data: &[u8], lock: bool, then: impl FnOnce(&mut App, Result<zeroize::Zeroizing<Vec<u8>>, String>) + 'static) {
+    FINGER.with_borrow_mut(|f| *f = Some(Box::new(then)));
+    call(|e, a| {
+        let d = e.byte_array_from_slice(data)?;
+        e.call_method(a, "finger", "([BZ)V", &[JValue::Object(&d), JValue::Bool(lock as jboolean)]).map(drop)
+    })
+}
+/// For the background service, while a lock keeps it from opening the sign-ins itself. Empty when there's none.
+pub fn stay_key(k: &[u8]) {
+    call(|e, a| { let d = e.byte_array_from_slice(k)?; e.call_method(a, "stayKey", "([B)V", &[JValue::Object(&d)]).map(drop) })
+}
+pub fn hide_recents(on: bool) { call(|e, a| e.call_method(a, "hideRecents", "(Z)V", &[JValue::Bool(on as jboolean)]).map(drop)) }
 pub fn allow_battery() { simple("allowBattery") }
 pub fn camera_stopped() { simple("stopCamera") }
 
@@ -112,6 +133,16 @@ extern "system" fn Java_app_rustylobby_MainActivity_nativeVisible(_: JNIEnv, _: 
     app::post(move |a| if on != 0 { a.came_back() } else { a.went_away() });
 }
 
+/// The window left the screen, and isn't just behind a dialog.
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_MainActivity_nativeGone(_: JNIEnv, _: JClass) { app::post(|a| a.cover()) }
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_MainActivity_nativeFinger(mut env: JNIEnv, _: JClass, out: JByteArray, why: JString) {
+    let r = if out.is_null() { Err(env.get_string(&why).map(String::from).unwrap_or_default()) } else { env.convert_byte_array(&out).map(Into::into).map_err(|e| e.to_string()) };
+    app::post(move |a| if let Some(f) = FINGER.with_borrow_mut(Option::take) { f(a, r) });
+}
+
 #[no_mangle]
 extern "system" fn Java_app_rustylobby_MainActivity_nativeMic(_: JNIEnv, _: JClass, ok: jboolean) {
     app::post(move |a| if let Some(f) = MIC.with_borrow_mut(Option::take) { f(a, ok != 0) });
@@ -142,12 +173,17 @@ extern "system" fn Java_app_rustylobby_CameraFeed_nativePicture(env: JNIEnv, _: 
 
 /// In the background service's own process: sign in and show notifications from here.
 #[no_mangle]
-extern "system" fn Java_app_rustylobby_StayService_nativeWatch(mut env: JNIEnv, service: JObject, dir: JString) -> jboolean {
+extern "system" fn Java_app_rustylobby_StayService_nativeWatch(mut env: JNIEnv, service: JObject, dir: JString, key: JByteArray) -> jint {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("RustyLobby"));
     if let Ok(vm) = env.get_java_vm() { let _ = VM.set(vm); }
     *SERVICE.lock().unwrap() = env.new_global_ref(service).ok();
     let Ok(dir) = env.get_string(&dir).map(String::from) else { return 0 };
-    crate::watch::start(&PathBuf::from(dir), &Keys, |t, b| text("notifyMessage", &[t, b])) as jboolean
+    let key = if key.is_null() { None } else { env.convert_byte_array(&key).ok().map(zeroize::Zeroizing::new) };
+    match crate::watch::start(&PathBuf::from(dir), &Keys, key.as_ref().map(|k| k.as_slice()), |t, b| text("notifyMessage", &[t, b])) {
+        crate::watch::Watch::Nothing => 0,
+        crate::watch::Watch::Running => 1,
+        crate::watch::Watch::Locked => 2,
+    }
 }
 
 #[no_mangle]

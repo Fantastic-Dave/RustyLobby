@@ -7,20 +7,34 @@ use tokio::{sync::mpsc::unbounded_channel, task::JoinHandle};
 
 static RUNNING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
-/// False when there's nothing to watch: the setting is off, or no sign-in can be opened without the person.
-pub fn start(dir: &Path, keys: &dyn KeyStore, show: fn(&str, &str)) -> bool {
-    if !RUNNING.lock().unwrap().is_empty() { return true }
+#[derive(Debug, PartialEq)]
+pub enum Watch {
+    /// The setting is off or nobody is signed in.
+    Nothing,
+    Running,
+    /// Someone has to unlock the app first.
+    Locked,
+}
+
+/// `key`: what the window handed over while it was unlocked. Needed when there's a fingerprint or password lock.
+pub fn start(dir: &Path, keys: &dyn KeyStore, key: Option<&[u8]>, show: fn(&str, &str)) -> Watch {
+    if !RUNNING.lock().unwrap().is_empty() { return Watch::Running }
     let set = Store::open(dir).data;
-    if !set.stay || !set.notifications { return false }
-    let list = match Vault::new(dir).open(keys, None) {
+    if !set.stay || !set.notifications { return Watch::Nothing }
+    let mut v = Vault::new(dir);
+    let r = match (v.locks(), key) {
+        ((false, None), _) => v.open(keys, None),
+        (_, Some(k)) => v.open_with(k),
+        _ => return Watch::Locked,
+    };
+    let list = match r {
         Ok(Opened::Accounts(l)) if !l.is_empty() => l,
-        // With an app password the sign-ins stay closed until it's typed in.
-        _ => return false,
+        _ => return Watch::Nothing,
     };
     log::info!("watching {} accounts", list.len());
     let http = rl_core::rest::http_client();
     *RUNNING.lock().unwrap() = list.into_iter().map(|a| rt().spawn(watch(http.clone(), a, show))).collect();
-    true
+    Watch::Running
 }
 
 pub fn stop() { RUNNING.lock().unwrap().drain(..).for_each(|t| t.abort()) }
@@ -72,7 +86,12 @@ mod tests {
     #[test]
     fn nothing_to_watch() {
         let dir = std::env::temp_dir().join(format!("rl-watch-{}", std::process::id()));
-        assert!(!start(&dir, &Open, |_, _| {}), "nobody is signed in");
+        assert_eq!(start(&dir, &Open, None, |_, _| {}), Watch::Nothing);
+        let mut v = Vault::new(&dir);
+        let _ = v.open(&Open, None);
+        v.set_finger(&Open, &v.finger_key(), b"x", &[]).unwrap();
+        v.save(&[Account { net: Net::Fluxer, origin: String::new(), token: "t".into(), name: "n".into() }]).unwrap();
+        assert_eq!(start(&dir, &Open, None, |_, _| {}), Watch::Locked);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -85,7 +104,7 @@ mod tests {
         let mut v = Vault::new(&dir);
         let _ = v.open(&Open, None);
         v.save(&[acc(Net::Fluxer, "http://127.0.0.1:9100", "flx_good"), acc(Net::Stoat, "http://127.0.0.1:9200", "st_good")]).unwrap();
-        assert!(start(&dir, &Open, |t, b| SEEN.lock().unwrap().push((t.into(), b.into()))));
+        assert_eq!(start(&dir, &Open, None, |t, b| SEEN.lock().unwrap().push((t.into(), b.into()))), Watch::Running);
         std::thread::sleep(Duration::from_secs(4));
         let say = |user: &str, channel: &str, text: &str| assert!(std::process::Command::new("curl").args(["-s", "-XPOST", "localhost:9100/say", "-d", &serde_json::json!({"user": user, "channel": channel, "text": text}).to_string()]).status().unwrap().success());
         say("102", "700", "private hello");

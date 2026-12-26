@@ -2,6 +2,7 @@ package app.rustylobby;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
@@ -12,16 +13,23 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.IBinder;
+import android.os.Parcel;
 import android.os.PowerManager;
+import android.os.RemoteException;
 import android.provider.Settings;
 import android.provider.OpenableColumns;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import javax.crypto.Cipher;
 
 /** The window itself is drawn by Rust. This class only reaches what Android offers to Java alone. */
 public class MainActivity extends NativeActivity {
@@ -39,6 +47,8 @@ public class MainActivity extends NativeActivity {
     static native void nativeShare(boolean ok);
     static native void nativeFile(String name, String mime, byte[] data);
     static native void nativeProblem(String message);
+    static native void nativeFinger(byte[] result, String problem);
+    static native void nativeGone();
 
     @Override protected void onCreate(Bundle state) {
         nativeInit(getApplicationContext());
@@ -48,14 +58,62 @@ public class MainActivity extends NativeActivity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
     }
 
-    @Override protected void onResume() { super.onResume(); nativeVisible(true); }
+    @Override protected void onResume() { super.onResume(); resumed = true; nativeVisible(true); if (waiting != null) { Runnable r = waiting; waiting = null; r.run(); } }
     @Override protected void onStart() { super.onStart(); shown = true; bind(); }
-    @Override protected void onStop() { shown = false; unbind(); if (staying) StayService.start(this, false); super.onStop(); }
+    @Override protected void onStop() { shown = false; nativeGone(); unbind(); if (staying) StayService.start(this, false); super.onStop(); }
     @Override protected void onDestroy() { CameraFeed.stop(); unbind(); super.onDestroy(); }
-    @Override protected void onPause() { nativeVisible(false); super.onPause(); }
+    @Override protected void onPause() { resumed = false; nativeVisible(false); super.onPause(); }
 
     byte[] seal(byte[] d) { return Keys.seal(d); }
     byte[] unseal(byte[] d) { return Keys.unseal(d); }
+
+    private boolean resumed;
+    private Runnable waiting;
+
+    /** 0: not here. 1: only the phone's screen lock. 2: a fingerprint or a face too. */
+    int fingerState() {
+        if (Build.VERSION.SDK_INT < 30) return 0;
+        BiometricManager m = getSystemService(BiometricManager.class);
+        if (m == null || m.canAuthenticate(Keys.WHO) != BiometricManager.BIOMETRIC_SUCCESS) return 0;
+        return m.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS ? 2 : 1;
+    }
+
+    /** Wraps or unwraps the key to the sign-ins. The secure hardware does it only after a fingerprint. */
+    void finger(byte[] data, boolean lock) {
+        // Android refuses to ask while the window isn't in front yet.
+        runOnUiThread(() -> { Runnable r = () -> askFinger(data, lock); if (resumed) r.run(); else waiting = r; });
+    }
+
+    @TargetApi(30)
+    private void askFinger(byte[] data, boolean lock) {
+        try {
+            if (Build.VERSION.SDK_INT < 30) throw new UnsupportedOperationException();
+            Cipher c = Keys.finger(lock ? null : data);
+            new BiometricPrompt.Builder(this).setTitle(getString(lock ? R.string.unlock_set : R.string.unlock)).setAllowedAuthenticators(Keys.WHO).setConfirmationRequired(false).build()
+                .authenticate(new BiometricPrompt.CryptoObject(c), new CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) {
+                        try {
+                            Cipher ok = r.getCryptoObject().getCipher();
+                            byte[] out = lock ? Keys.wrap(ok, data) : ok.doFinal(data, 12, data.length - 12);
+                            nativeFinger(out, null);
+                            java.util.Arrays.fill(lock ? data : out, (byte) 0);
+                        } catch (Exception e) { fingerFailed(e); }
+                    }
+                    @Override public void onAuthenticationError(int code, CharSequence m) {
+                        boolean cancelled = code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED || code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED;
+                        nativeFinger(null, cancelled ? "" : String.valueOf(m));
+                    }
+                });
+        } catch (Exception e) { fingerFailed(e); }
+    }
+
+    private void fingerFailed(Exception e) {
+        android.util.Log.e("RustyLobby", "finger", e);
+        nativeFinger(null, getString(e instanceof KeyPermanentlyInvalidatedException ? R.string.unlock_gone : R.string.unlock_failed));
+    }
+
+    /** Keeps what's on screen out of the list of recent apps. */
+    void hideRecents(boolean on) { runOnUiThread(() -> { if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!on); }); }
 
     void toBackground() { runOnUiThread(() -> moveTaskToBack(true)); }
 
@@ -74,9 +132,23 @@ public class MainActivity extends NativeActivity {
 
     private boolean staying, shown, bound;
     private final ServiceConnection link = new ServiceConnection() {
-        @Override public void onServiceConnected(ComponentName n, IBinder b) { }
-        @Override public void onServiceDisconnected(ComponentName n) { }
+        @Override public void onServiceConnected(ComponentName n, IBinder b) { service = b; giveKey(); }
+        @Override public void onServiceDisconnected(ComponentName n) { service = null; }
     };
+
+    private IBinder service;
+    private byte[] key;
+
+    /** With a lock on, the service can't open the sign-ins itself. It gets the key straight from here, and never writes it down. */
+    void stayKey(byte[] k) { runOnUiThread(() -> { key = k.length == 0 ? null : k; giveKey(); }); }
+
+    private void giveKey() {
+        if (service == null) return;
+        Parcel p = Parcel.obtain();
+        try { p.writeByteArray(key); service.transact(StayService.KEY, p, null, IBinder.FLAG_ONEWAY); }
+        catch (RemoteException e) { android.util.Log.w("RustyLobby", e); }
+        finally { p.recycle(); }
+    }
 
     /** Tells the background service that the window is on screen, so it stays signed out. */
     private void bind() { if (staying && shown && !bound) bound = bindService(new Intent(this, StayService.class), link, 0); }

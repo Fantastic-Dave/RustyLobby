@@ -163,3 +163,58 @@ adb shell dumpsys meminfo $app:stay | grep -E "TOTAL PSS" || true
 adb shell am start -W -n $app/.MainActivity; sleep 10; alive "opened again"; drawn "opened again"
 adb logcat -d | grep -E "RustyLobby|AndroidRuntime" | tail -30 || true
 
+
+# ---- locked with the phone's own unlock. The emulator's fingerprint reader can't sign for a key, its PIN can.
+adb shell locksettings set-pin 1234 > /dev/null; sleep 2
+focus() { adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r'; }
+asked() { for _ in $(seq 10); do focus | grep -qi "biometric\|credential" && return 0; sleep 1; done; return 1; }
+pin() { sleep 1; adb shell input text 1234; adb shell input keyevent ENTER; sleep 4; }
+adb shell am force-stop $app; adb shell am start -W -n $app/.MainActivity; sleep 10
+adb shell input tap $((1080 - $(px 26))) $((bottom - $(px 28))); sleep 2; drawn "settings, for the lock"
+# The switch is just below the second button as wide as the page.
+at=$(python3 -c "
+from PIL import Image
+i = Image.open('/tmp/screen.png').convert('RGB'); d = $(px 100) / 100; w, h = i.size; back = i.getpixel((int(6 * d), h // 2)); found, run = [], 0
+for y in range(h):
+    a, b = i.getpixel((int(24 * d), y)), i.getpixel((w - int(24 * d), y))
+    if a == b != back: run += 1
+    else:
+        if 34 * d < run < 46 * d: found.append(y - run // 2)
+        run = 0
+print(found[1] if len(found) > 1 else '')")
+[ -n "$at" ] || fail "couldn't find the lock setting"
+adb shell input tap $((1080 - $(px 40))) $((at + $(px 52)))
+asked || { focus; drawn "no prompt"; fail "didn't ask before locking"; }
+drawn "asking to lock"; pin; drawn "lock turned on"
+adb shell cat $data/vault.json | tr -d '\r' > /tmp/vault.json
+python3 -c "
+import json; v = json.load(open('/tmp/vault.json')); assert v.get('finger') and not v['sealed'] and not v['salt'], sorted(k for k in v if v[k])" || fail "the sign-ins aren't locked"
+n=$(signed_in); adb shell input keyevent HOME; sleep 3; adb shell kill -9 $(main); sleep 7
+[ "$(signed_in)" != "$n" ] || fail "the background service couldn't sign in with the lock on"
+say '{"user":"102","channel":"700","text":"locked but heard"}'; sleep 3
+[ "$(note 'locked but heard')" -gt 0 ] || fail "no notification with the lock on"
+echo "ok: messages arrive while locked"
+n=$(signed_in); adb shell am start -W -n $app/.MainActivity; asked || fail "didn't ask when starting"
+sleep 4; [ "$(signed_in)" = "$n" ] || fail "signed in before being unlocked"
+adb shell input keyevent BACK; sleep 3; alive "after cancelling"; drawn "locked"
+[ "$(signed_in)" = "$n" ] || fail "cancelling unlocked it"
+at=$(python3 -c "
+from PIL import Image
+i = Image.open('/tmp/screen.png').convert('RGB'); p = [y for y in range(i.height // 4, i.height * 3 // 4) for c in [i.getpixel((int(60 * $(px 100) / 100), y))] if max(c) > 150 and max(c) - min(c) > 90]
+print(sum(p) // len(p))") || fail "no unlock button"
+adb shell input tap 540 "$at"; asked || fail "the button didn't ask"
+pin; sleep 4; [ "$(signed_in)" != "$n" ] || fail "didn't sign in after unlocking"
+alive "unlocked"; drawn "unlocked"
+adb shell input keyevent HOME; sleep 5; adb shell am start -W -n $app/.MainActivity; sleep 3
+focus | grep -q MainActivity || fail "asked again after only a moment"
+adb shell input keyevent HOME; sleep 66; adb shell am start -W -n $app/.MainActivity; asked || fail "didn't ask after a minute away"
+adb shell input keyevent BACK; sleep 2; drawn "covered"; adb shell input tap 540 "$at"; asked || fail "the cover's button didn't ask"
+pin; alive "uncovered"; drawn "uncovered"
+echo "ok: locks again after a minute away"
+# With both processes gone nobody has the key, and the person is told.
+adb shell input keyevent HOME; sleep 3; adb shell kill -9 $(main) $(adb shell ps -A | awk -v n=$app:stay '{ sub(/\r/, "") } $NF == n { print $2 }'); 
+for _ in $(seq 30); do [ "$(note 'to get messages again')" -gt 0 ] && break; sleep 2; done
+[ "$(note 'to get messages again')" -gt 0 ] || fail "nobody was told that messages stopped"
+echo "ok: says so when it can't watch for messages"
+adb logcat -d | grep -E "RustyLobby|AndroidRuntime" | tail -30 || true
+adb shell locksettings clear --old 1234 > /dev/null || true

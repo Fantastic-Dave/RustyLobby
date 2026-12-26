@@ -65,6 +65,7 @@ Messages, pictures and logs are kept in memory and never written to disk. The tw
 
 - The vault key is kept by the system: Android Keystore, Windows Credential Manager, or the Secret Service (GNOME Keyring, KWallet) on Linux. If there is none, sign-ins last until you close the app unless you set an app password.
 - An optional app password (Settings, Security) encrypts the vault with a key made from it by Argon2id. Without the password, a copy of your files is useless.
+- On Android 11 and later, *Unlock with fingerprint* wraps the vault key with a key in the phone's secure hardware that works once after each fingerprint, trusted face or screen lock. It isn't only a cover: without it, nothing on the phone can read the sign-ins. The app covers itself again after a minute away, or whenever you choose, and keeps its picture out of the recent apps list. The background service gets the vault key in memory while you're unlocked, so notifications keep coming.
 - On Windows, any program running as you can ask Credential Manager for the key, so set an app password if account stealers worry you.
 - Links that hide their real address, imitate a known site or use look-alike letters are flagged before they open. So are files that can run code.
 - Hidden and text-reversing characters are removed from names and file names.

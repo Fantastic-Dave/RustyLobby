@@ -1,6 +1,7 @@
 //! Sign-ins, encrypted. The key never sits next to the file: Android keeps it in the hardware-backed
 //! Keystore, Windows in Credential Manager, Linux in the desktop's keyring. An app password can be
-//! added on top, and then neither the file nor the system's copy is enough alone.
+//! added on top, and then neither the file nor the system's copy is enough alone. With a fingerprint lock
+//! the key is kept by a part of the phone's secure hardware that only works once the owner has shown up.
 
 use crate::settings::Account;
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -30,6 +31,9 @@ struct File {
     sealed: Option<String>,
     /// Present when an app password takes part.
     salt: Option<String>,
+    /// The key itself, readable only after a fingerprint or the phone's screen lock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finger: Option<String>,
     nonce: String,
     data: String,
 }
@@ -38,6 +42,8 @@ struct File {
 pub enum Opened {
     Accounts(Vec<Account>),
     NeedsPassword,
+    /// There's no password, only a fingerprint.
+    NeedsFinger,
     /// Nothing can protect the key here, so sign-ins last until the app closes.
     Unprotected,
 }
@@ -53,6 +59,7 @@ pub struct Vault {
     key: Option<Key>,
     sealed: Option<String>,
     salt: Option<String>,
+    finger: Option<String>,
     written: Option<Vec<Account>>,
 }
 
@@ -70,6 +77,8 @@ fn stretch(password: &str, salt: &[u8]) -> Result<Key, Error> {
     Ok(out)
 }
 
+fn damaged() -> Error { Error::Other("The saved sign-ins are damaged".into()) }
+
 /// Both halves are needed when both exist.
 fn combine(system: Option<&[u8]>, password: Option<&Key>) -> Key {
     let mut h = Sha256::new();
@@ -84,7 +93,7 @@ fn combine(system: Option<&[u8]>, password: Option<&Key>) -> Key {
 
 impl Vault {
     pub fn new(dir: &Path) -> Self {
-        Vault { path: dir.join("vault.json"), key: None, sealed: None, salt: None, written: None }
+        Vault { path: dir.join("vault.json"), key: None, sealed: None, salt: None, finger: None, written: None }
     }
 
     fn file(&self) -> Option<File> {
@@ -93,6 +102,17 @@ impl Vault {
 
     pub fn has_password(&self) -> bool {
         self.salt.is_some()
+    }
+    pub fn has_finger(&self) -> bool {
+        self.finger.is_some()
+    }
+    /// How the file can be opened: whether a password works, and what to unwrap with a fingerprint.
+    pub fn locks(&self) -> (bool, Option<Vec<u8>>) {
+        self.file().map_or((false, None), |f| (f.salt.is_some(), f.finger.and_then(|s| B64.decode(s).ok())))
+    }
+    /// The open vault's key, for this app's own background process.
+    pub fn key(&self) -> Option<Zeroizing<Vec<u8>>> {
+        self.key.as_ref().map(|k| Zeroizing::new(k.to_vec()))
     }
     pub fn uses_system(&self) -> bool {
         self.sealed.is_some()
@@ -110,11 +130,26 @@ impl Vault {
             return Ok(if self.fresh(store, None).is_ok() { Opened::Accounts(vec![]) } else { Opened::Unprotected });
         };
         if f.salt.is_some() && password.is_none() { return Ok(Opened::NeedsPassword) }
-        let bad = || Error::Other("The saved sign-ins are damaged".into());
-        let un = |s: &str| B64.decode(s).map_err(|_| bad());
+        if f.salt.is_none() && f.finger.is_some() { return Ok(Opened::NeedsFinger) }
+        let un = |s: &str| B64.decode(s).map_err(|_| damaged());
         let system = match &f.sealed { Some(s) => Some(store.open(&un(s)?).map_err(Error::Other)?), None => None };
         let pass = match (&f.salt, password) { (Some(s), Some(p)) => Some(stretch(p, &un(s)?)?), _ => None };
         let key = combine(system.as_ref().map(|s| s.as_slice()), pass.as_ref());
+        self.read(f, key)
+    }
+
+    /// With the key a fingerprint gave back.
+    pub fn open_with(&mut self, key: &[u8]) -> Result<Opened, Error> {
+        let f = self.file().ok_or_else(damaged)?;
+        let mut k = Key::default();
+        if key.len() != k.len() { return Err(damaged()) }
+        k.copy_from_slice(key);
+        self.read(f, k)
+    }
+
+    fn read(&mut self, f: File, key: Key) -> Result<Opened, Error> {
+        let bad = damaged;
+        let un = |s: &str| B64.decode(s).map_err(|_| bad());
         let nonce = un(&f.nonce)?;
         if nonce.len() != 24 { return Err(bad()) }
         let plain = XChaCha20Poly1305::new(key.as_slice().into()).decrypt(XNonce::from_slice(&nonce), Payload { msg: &un(&f.data)?, aad: AAD });
@@ -123,6 +158,7 @@ impl Vault {
         self.key = Some(key);
         self.sealed = f.sealed;
         self.salt = f.salt;
+        self.finger = f.finger;
         self.written = Some(list.clone());
         Ok(Opened::Accounts(list))
     }
@@ -141,16 +177,45 @@ impl Vault {
         self.key = Some(combine(sealed.as_ref().map(|_| raw.as_slice()), pass.as_ref()));
         self.sealed = sealed.map(|s| B64.encode(s));
         self.salt = salt.map(|s| B64.encode(s));
+        self.finger = None;
         self.written = None;
         Ok(())
     }
 
-    /// Sets, changes or removes the app password, with a new key each time.
+    /// What to wrap for a fingerprint: the current key if a password goes on working too, and otherwise a new one
+    /// that nothing else can open.
+    pub fn finger_key(&self) -> Zeroizing<Vec<u8>> {
+        match &self.key { Some(k) if self.salt.is_some() => Zeroizing::new(k.to_vec()), _ => Zeroizing::new(random::<32>().to_vec()) }
+    }
+
+    /// Turns the fingerprint on. `wrapped` is [`Vault::finger_key`]'s answer after the secure hardware wrapped it.
+    pub fn set_finger(&mut self, store: &dyn KeyStore, key: &[u8], wrapped: &[u8], accounts: &[Account]) -> Result<(), Error> {
+        let mut k = Key::default();
+        if key.len() != k.len() { return Err(damaged()) }
+        k.copy_from_slice(key);
+        let old = (self.key.replace(k), self.sealed.clone(), self.finger.replace(B64.encode(wrapped)), self.written.take());
+        // Without a password, the system's copy would open the file on its own.
+        if self.salt.is_none() { self.sealed = None }
+        if let Err(e) = self.save(accounts) {
+            (self.key, self.sealed, self.finger, self.written) = old;
+            return Err(e);
+        }
+        if self.sealed.is_none() { if let Some(s) = old.1.and_then(|s| B64.decode(s).ok()) { store.forget(&s) } }
+        Ok(())
+    }
+
+    pub fn drop_finger(&mut self, store: &dyn KeyStore, accounts: &[Account]) -> Result<(), Error> {
+        if self.salt.is_none() { return self.set_password(store, None, accounts) }
+        let old = (self.finger.take(), self.written.take());
+        self.save(accounts).inspect_err(|_| (self.finger, self.written) = old)
+    }
+
+    /// Sets, changes or removes the app password, with a new key each time. That also turns the fingerprint off.
     pub fn set_password(&mut self, store: &dyn KeyStore, password: Option<&str>, accounts: &[Account]) -> Result<(), Error> {
-        let old = (self.key.take(), self.sealed.take(), self.salt.take(), self.written.take());
+        let old = (self.key.take(), self.sealed.take(), self.salt.take(), self.written.take(), self.finger.take());
         let r = self.fresh(store, password).and_then(|_| self.save(accounts));
         if let Err(e) = r {
-            (self.key, self.sealed, self.salt, self.written) = old;
+            (self.key, self.sealed, self.salt, self.written, self.finger) = old;
             return Err(e);
         }
         if let Some(s) = old.1.and_then(|s| B64.decode(s).ok()) { store.forget(&s) }
@@ -164,7 +229,7 @@ impl Vault {
         let nonce = random::<24>();
         let plain = Zeroizing::new(serde_json::to_vec(accounts).map_err(|e| Error::Other(e.to_string()))?);
         let data = XChaCha20Poly1305::new(key.as_slice().into()).encrypt(XNonce::from_slice(&nonce), Payload { msg: &plain, aad: AAD }).map_err(|_| Error::Other("Couldn't encrypt".into()))?;
-        let f = File { v: 1, sealed: self.sealed.clone(), salt: self.salt.clone(), nonce: B64.encode(nonce), data: B64.encode(data) };
+        let f = File { v: 1, sealed: self.sealed.clone(), salt: self.salt.clone(), finger: self.finger.clone(), nonce: B64.encode(nonce), data: B64.encode(data) };
         crate::settings::write_private(&self.path, &serde_json::to_vec(&f).map_err(|e| Error::Other(e.to_string()))?).map_err(|e| Error::Other(e.to_string()))?;
         self.written = Some(accounts.to_vec());
         Ok(())
@@ -246,6 +311,53 @@ mod tests {
         assert!(!d.join("vault.json").exists());
         v.set_password(&Missing, Some("pw"), &acc()).unwrap();
         assert_eq!(Vault::new(&d).open(&Missing, Some("pw")), Ok(Opened::Accounts(acc())));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_fingerprint_opens_it_and_the_system_alone_does_not() {
+        let (d, s) = (dir("e"), Works(RefCell::default()));
+        let mut v = Vault::new(&d);
+        v.open(&s, None).unwrap();
+        v.save(&acc()).unwrap();
+        let before = v.key().unwrap();
+        let k = v.finger_key();
+        assert_ne!(before, k, "a new key, as the old one was open to the system");
+        v.set_finger(&s, &k, b"wrapped", &acc()).unwrap();
+        let mut n = Vault::new(&d);
+        assert_eq!(n.open(&s, None), Ok(Opened::NeedsFinger));
+        assert_eq!(n.locks(), (false, Some(b"wrapped".to_vec())));
+        assert!(!n.keeps());
+        assert!(n.open_with(&before).is_err() && n.open_with(b"short").is_err());
+        assert_eq!(n.open_with(&k), Ok(Opened::Accounts(acc())));
+        // Later changes keep the lock.
+        n.save(&[]).unwrap();
+        assert_eq!(Vault::new(&d).open(&s, None), Ok(Opened::NeedsFinger));
+        n.drop_finger(&s, &acc()).unwrap();
+        assert_eq!(Vault::new(&d).open(&s, None), Ok(Opened::Accounts(acc())));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_fingerprint_next_to_a_password() {
+        let (d, s) = (dir("f"), Works(RefCell::default()));
+        let mut v = Vault::new(&d);
+        v.open(&s, None).unwrap();
+        v.set_password(&s, Some("correct horse"), &acc()).unwrap();
+        let k = v.finger_key();
+        v.set_finger(&s, &k, b"wrapped", &acc()).unwrap();
+        for finger in [true, false] {
+            let mut n = Vault::new(&d);
+            assert_eq!(n.open(&s, None), Ok(Opened::NeedsPassword));
+            assert_eq!(if finger { n.open_with(&k) } else { n.open(&s, Some("correct horse")) }, Ok(Opened::Accounts(acc())));
+            assert!(n.has_finger() && n.has_password());
+        }
+        v.drop_finger(&s, &acc()).unwrap();
+        assert_eq!(Vault::new(&d).locks(), (true, None));
+        v.set_finger(&s, &k, b"wrapped", &acc()).unwrap();
+        // A new password means a new key, so the wrapped one is useless.
+        v.set_password(&s, Some("another one"), &acc()).unwrap();
+        assert!(!v.has_finger() && Vault::new(&d).open_with(&k).is_err());
         let _ = fs::remove_dir_all(d);
     }
 

@@ -94,6 +94,11 @@ pub fn call_started(_: &str) {}
 pub fn call_ended() {}
 /// Phones would play it next to the ear.
 pub fn loudspeaker(_: bool) {}
+/// The fingerprint lock is only on phones so far.
+pub fn finger_state() -> i32 { 0 }
+pub fn finger(_: &[u8], _: bool, _: impl FnOnce(&mut crate::app::App, Result<zeroize::Zeroizing<Vec<u8>>, String>) + 'static) {}
+pub fn stay_key(_: &[u8]) {}
+pub fn hide_recents(_: bool) {}
 pub fn share_stopped() {}
 
 /// Android needs consent before capturing; desktops go straight ahead.

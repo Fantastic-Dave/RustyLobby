@@ -110,6 +110,25 @@ component Tile inherits Rectangle {
     Rectangle { border-radius: 12px; border-width: p.speaking ? 3px : 0px; border-color: Theme.good; }
 }
 
+component LockView {
+    in property <bool> password;
+    in property <bool> finger;
+    in property <string> note;
+    callback act(string, string);
+    HorizontalLayout { alignment: center; VerticalLayout {
+        width: min(root.width - 40px, 360px); alignment: center; spacing: 14px;
+        HorizontalLayout { alignment: center; Image { source: @image-url("icons/app.svg"); width: 72px; height: 72px; } }
+        Text { text: "Rusty Lobby is locked"; color: Theme.text; font-size: 22px; font-weight: 800; horizontal-alignment: center; }
+        if root.finger: Btn { text: "Unlock with fingerprint"; primary: true; clicked => { root.act("finger-ask", ""); } }
+        if root.password: VerticalLayout { spacing: 14px;
+            lp := Field { label: "App password"; secret: true; accepted => { root.act("unlock", self.value); self.value = ""; } }
+            Btn { text: "Unlock"; primary: !root.finger; clicked => { root.act("unlock", lp.value); lp.value = ""; } }
+        }
+        if root.note != "": Text { text: root.note; color: Theme.danger; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+        Btn { text: root.password ? "I forgot it" : "I can't unlock it"; clicked => { root.act("lock-reset", ""); } }
+    } }
+}
+
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("icons/app.svg");
     tooltip: "Rusty Lobby";
@@ -229,6 +248,13 @@ export component App inherits Window {
     in property <bool> set-password;
     in property <string> safe-note;
     in property <string> lock-note;
+    in property <bool> lock-password;
+    in property <bool> lock-finger;
+    /// Covers everything until a fingerprint.
+    in property <bool> locked;
+    in property <bool> set-finger;
+    in property <int> can-finger;
+    in property <string> set-lock-after;
 
     in property <string> api-title;
     in property <string> api-method;
@@ -257,6 +283,7 @@ export component App inherits Window {
     changed chat-open => { keys.focus(); }
     changed add-step => { keys.focus(); }
     changed menu-open => { if !root.menu-open { keys.focus(); } }
+    changed locked => { keys.focus(); }
     changed form-open => { keys.focus(); }
     changed picker-open => { keys.focus(); }
     changed compare-open => { keys.focus(); if !root.compare-open { root.act("compare-close", "", ""); } }
@@ -518,15 +545,7 @@ export component App inherits Window {
                 }
             }
 
-            if root.page == "lock": HorizontalLayout { alignment: center; VerticalLayout {
-                width: min(root.width - 40px, 360px); alignment: center; spacing: 14px;
-                HorizontalLayout { alignment: center; Image { source: @image-url("icons/app.svg"); width: 72px; height: 72px; } }
-                Text { text: "Rusty Lobby is locked"; color: Theme.text; font-size: 22px; font-weight: 800; horizontal-alignment: center; }
-                lp := Field { label: "App password"; secret: true; accepted => { root.act("unlock", self.value, ""); self.value = ""; } }
-                Btn { text: "Unlock"; primary: true; clicked => { root.act("unlock", lp.value, ""); lp.value = ""; } }
-                if root.lock-note != "": Text { text: root.lock-note; color: Theme.danger; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
-                Btn { text: "I forgot it"; clicked => { root.act("lock-reset", "", ""); } }
-            } }
+            if root.page == "lock": LockView { width: 100%; height: 100%; password: root.lock-password; finger: root.lock-finger; note: root.lock-note; act(v, a) => { root.act(v, a, ""); } }
 
             if root.page == "settings": VerticalLayout {
                 Header { title: "Settings"; back => { root.act("back", "", ""); } }
@@ -544,6 +563,8 @@ export component App inherits Window {
                     Section { text: "Security"; }
                     Text { text: root.safe-note; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
                     Btn { text: root.set-password ? "Remove the app password" : "Set an app password"; clicked => { root.act("app-password", "", ""); } }
+                    if root.can-finger > 0 || root.set-finger: Toggle { label: root.can-finger == 1 ? "Unlock with my screen lock" : "Unlock with fingerprint"; note: root.can-finger == 1 ? "No fingerprint is set up on this phone, so it asks for your PIN, pattern or password." : "Or a face your phone trusts. Your phone's PIN, pattern or password works too."; on: root.set-finger; toggled(b) => { root.act("set", "finger", b ? "1" : ""); } }
+                    if root.set-finger: HorizontalLayout { spacing: 8px; Text { text: "Ask again when I come back"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; } Btn { text: root.set-lock-after; clicked => { root.act("lock-menu", "", ""); } } }
 
                     Rectangle { height: 8px; }
                     Section { text: "Theme"; }
@@ -571,7 +592,7 @@ export component App inherits Window {
                     Section { text: "Chat"; }
                     Toggle { label: "Load pictures"; note: "Turn off to save data."; on: root.set-images; toggled(b) => { root.act("set", "images", b ? "1" : ""); } }
                     Toggle { label: "Notifications"; note: "For direct messages and mentions."; on: root.set-notify; toggled(b) => { root.act("set", "notify", b ? "1" : ""); } }
-                    Toggle { label: root.desktop ? "Keep running when I close the window" : "Stay connected when the app is closed"; note: root.desktop ? "Notifications keep coming. The icon near the clock opens or quits the app." : "Notifications keep coming. Android shows a small notice while this is on, and it uses some battery. Doesn't work with an app password."; on: root.set-stay; toggled(b) => { root.act("set", "stay", b ? "1" : ""); } }
+                    Toggle { label: root.desktop ? "Keep running when I close the window" : "Stay connected when the app is closed"; note: root.desktop ? "Notifications keep coming. The icon near the clock opens or quits the app." : "Notifications keep coming. Android shows a small notice while this is on, and it uses some battery."; on: root.set-stay; toggled(b) => { root.act("set", "stay", b ? "1" : ""); } }
                     if !root.desktop && root.set-stay: Btn { text: "Let it run in battery saving"; clicked => { root.act("battery", "", ""); } }
 
                     Rectangle { height: 8px; }
@@ -715,6 +736,12 @@ export component App inherits Window {
                 }
             }
         }
+    }
+
+    if root.locked: Rectangle {
+        background: Theme.chat;
+        TouchArea { }
+        LockView { width: 100%; height: 100%; password: root.lock-password; finger: root.lock-finger; note: root.lock-note; act(v, a) => { root.act(v, a, ""); } }
     }
 
     if root.form-open: Rectangle {

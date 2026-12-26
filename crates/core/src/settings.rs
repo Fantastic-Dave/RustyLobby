@@ -86,6 +86,8 @@ pub struct Settings {
     pub camera: String,
     /// Keeps receiving messages after the window is closed.
     pub stay: bool,
+    /// With a fingerprint lock: seconds away before it asks again. `u32::MAX` is only when the app starts.
+    pub lock_after: u32,
     pub share_fps: u32,
     pub share_height: u32,
     pub share_audio: bool,
@@ -93,7 +95,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, font_scale: 1.0, noise: Noise::default(), noise_suppression: None, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), camera: String::new(), stay: true, share_fps: 30, share_height: 1080, share_audio: true }
+        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, font_scale: 1.0, noise: Noise::default(), noise_suppression: None, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), camera: String::new(), stay: true, lock_after: 60, share_fps: 30, share_height: 1080, share_audio: true }
     }
 }
 

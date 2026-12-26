@@ -467,13 +467,16 @@ impl App {
         ui.set_set_season(s.season_preview.map_or("Follow the calendar", |x| x.name()).into());
         ui.set_season_now(s.season_preview.unwrap_or_else(|| theme::season_for(chrono::Local::now().date_naive())).name().into());
         ui.set_set_password(self.vault.has_password());
-        ui.set_safe_note(match (self.vault.uses_system(), self.vault.has_password(), self.vault.keeps()) {
+        ui.set_set_finger(self.vault.has_finger());
+        ui.set_can_finger(crate::platform::finger_state());
+        ui.set_set_lock_after(crate::app::LOCK_AFTER.iter().find(|l| l.1 == s.lock_after).map_or("After 1 minute", |l| l.0).into());
+        ui.set_safe_note(if self.vault.has_finger() { "Your sign-ins are encrypted. The key is locked in your phone's secure hardware until your fingerprint or screen lock opens it." } else { match (self.vault.uses_system(), self.vault.has_password(), self.vault.keeps()) {
             (true, true, _) => "Your sign-ins are encrypted. Opening them takes both this device and your app password.",
             (true, false, _) => "Your sign-ins are encrypted with a key kept in this device's protected storage. An app password adds protection against malware that copies files.",
             (false, true, _) => "Your sign-ins are encrypted with your app password.",
             (_, _, false) => "This device has no protected key storage, so sign-ins last until you close the app. Set an app password to keep them.",
             _ => "",
-        }.into());
+        } }.into());
         ui.set_set_images(s.load_images);
         ui.set_set_notify(s.notifications);
         ui.set_set_noise(rl_core::settings::Noise::ALL.iter().find(|n| n.0 == s.noise).map_or("", |n| n.1).into());

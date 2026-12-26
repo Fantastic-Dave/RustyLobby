@@ -83,6 +83,8 @@ pub enum Context {
     Edit(Id),
 }
 
+pub const LOCK_AFTER: [(&str, u32); 5] = [("Right away", 0), ("After 1 minute", 60), ("After 5 minutes", 300), ("After 15 minutes", 900), ("Only when the app starts", u32::MAX)];
+
 pub type MenuFn = Box<dyn FnOnce(&mut App)>;
 pub type FormFn = Box<dyn FnOnce(&mut App, Vec<String>)>;
 
@@ -128,6 +130,12 @@ pub struct App {
     pic_timer: bool,
     save_soon: bool,
     pub video_on: bool,
+    /// Covered until a fingerprint, while everything goes on underneath.
+    locked: bool,
+    asking: bool,
+    /// Choosing a file opens another app, and coming back from that is no reason to lock.
+    picking: bool,
+    left: Option<(Instant, i64)>,
 }
 
 #[derive(Default)]
@@ -170,7 +178,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let handle = ui.clone_strong();
     let mut app = App {
         ui, store, vault, accs: vec![], next: 1, pics: Pics::new(rl_core::rest::media_client()), http, server: None, channel: None, last_channel: HashMap::new(), closed: HashSet::new(), loading: false, list: None, context: None, files: vec![], pending: vec![],
-        reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, check: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_net: Net::Fluxer, api_open: None, models, cache: HashMap::new(), pic_timer: false, save_soon: false, video_on: true,
+        reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, check: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_net: Net::Fluxer, api_open: None, models, cache: HashMap::new(), pic_timer: false, save_soon: false, video_on: true, locked: false, asking: false, picking: false, left: None,
     };
     app.apply_theme(true);
     app.unlock(None);
@@ -332,8 +340,9 @@ impl App {
                 for cfg in list.into_iter().chain(old) { self.add_account(cfg) }
                 if moved { self.save_accounts() }
                 self.home();
+                self.lock_ui();
             }
-            Ok(Opened::NeedsPassword) => self.ui.set_page("lock".into()),
+            Ok(Opened::NeedsPassword | Opened::NeedsFinger) => { self.ui.set_page("lock".into()); self.lock_ui(); self.ask_finger() }
             Ok(Opened::Unprotected) => {
                 // Kept for this run only, and wiped from the old readable file.
                 for cfg in std::mem::take(&mut self.store.data.accounts) { self.add_account(cfg) }
@@ -343,6 +352,92 @@ impl App {
             Err(vault::Error::WrongPassword) => self.ui.set_lock_note("That's not the password".into()),
             Err(vault::Error::Other(m)) => { self.ui.set_lock_note(m.into()); self.ui.set_page("lock".into()) }
         }
+    }
+
+    // ------------------------------------------------------------ the lock
+
+    /// What the lock page offers, and what follows from there being a lock at all.
+    fn lock_ui(&mut self) {
+        let (password, finger) = if self.vault.keeps() { (self.vault.has_password(), self.vault.has_finger()) } else { let l = self.vault.locks(); (l.0, l.1.is_some()) };
+        self.ui.set_lock_password(password);
+        self.ui.set_lock_finger(finger);
+        platform::hide_recents(password || finger);
+    }
+
+    fn ask_finger(&mut self) {
+        let Some(blob) = self.vault.locks().1 else { return };
+        if std::mem::replace(&mut self.asking, true) { return }
+        self.ui.set_lock_note("".into());
+        platform::finger(&blob, false, |a, r| {
+            a.asking = false;
+            a.left = None;
+            match r {
+                Ok(k) if a.vault.keeps() => if a.vault.key().is_some_and(|now| *now == *k) { a.uncover() },
+                Ok(k) => match a.vault.open_with(&k) {
+                    Ok(Opened::Accounts(list)) => {
+                        for cfg in list { a.add_account(cfg) }
+                        a.home();
+                        a.lock_ui();
+                        a.apply_stay();
+                        a.settings_ui();
+                        a.render()
+                    }
+                    _ => a.ui.set_lock_note("The saved sign-ins are damaged".into()),
+                },
+                Err(m) => a.ui.set_lock_note(m.into()),
+            }
+        });
+    }
+
+    /// The window left the screen. It's covered now rather than on the way back, so nothing shows for a moment then.
+    pub fn cover(&mut self) {
+        if std::mem::take(&mut self.picking) || self.asking || self.locked || !self.vault.has_finger() || self.store.data.lock_after == u32::MAX { return }
+        self.left = Some((Instant::now(), rl_core::now_ms()));
+        self.locked = true;
+        self.stop_check();
+        // These would lie on top.
+        self.menu.clear();
+        self.form = None;
+        self.ui.set_menu_open(false);
+        self.ui.set_form_open(false);
+        self.ui.set_compare_open(false);
+        self.ui.set_picker_open(false);
+        self.ui.set_lock_note("".into());
+        self.ui.set_locked(true);
+        self.lock_ui();
+    }
+
+    fn uncover(&mut self) {
+        self.locked = false;
+        self.ui.set_locked(false);
+        self.came_back()
+    }
+
+    /// Gives the key to a fingerprint, after one.
+    fn set_finger(&mut self) {
+        if self.accs.is_empty() { return self.toast("Sign in first") }
+        if std::mem::replace(&mut self.asking, true) { return }
+        let k = self.vault.finger_key();
+        platform::finger(&k.clone(), true, move |a, r| {
+            a.asking = false;
+            let done = r.and_then(|wrapped| a.vault.set_finger(&platform::Keys, &k, &wrapped, &a.accs.iter().map(|x| x.cfg.clone()).collect::<Vec<_>>()).map_err(|e| format!("{e:?}")));
+            match done {
+                Ok(()) => a.toast("Rusty Lobby now opens with your fingerprint"),
+                Err(m) if m.is_empty() => {}
+                Err(m) => a.toast(&m),
+            }
+            a.lock_ui();
+            a.apply_stay();
+            a.settings_ui()
+        });
+    }
+
+    fn drop_finger(&mut self) {
+        let list: Vec<Account> = self.accs.iter().map(|a| a.cfg.clone()).collect();
+        if let Err(e) = self.vault.drop_finger(&platform::Keys, &list) { self.toast(&format!("Couldn't turn it off: {e:?}")) }
+        self.lock_ui();
+        self.apply_stay();
+        self.settings_ui()
     }
 
     fn save_accounts(&mut self) {
@@ -522,6 +617,7 @@ impl App {
     }
 
     fn mark_read(&mut self) {
+        if self.locked { return }
         let Some((acc, ch)) = self.channel.clone() else { return };
         if !platform_focused(&self.ui) || self.ui.get_page() != "chat" { return }
         let Some(a) = self.acc_mut(acc) else { return };
@@ -1145,7 +1241,10 @@ impl App {
     // ------------------------------------------------------------ every action by name
 
     pub fn act(&mut self, verb: &str, a: &str, b: &str) {
+        // Nothing under the cover can be reached, by keyboard either.
+        if self.locked && !matches!(verb, "unlock" | "finger-ask" | "lock-reset" | "form" | "form-close" | "go-back" | "toast-close") { return }
         match verb {
+            "finger-ask" => self.ask_finger(),
             "home" => { self.server = None; if self.channel.as_ref().is_some_and(|(x, c)| self.acc(*x).and_then(|x| x.state.channels.get(c)).is_some_and(|c| c.server.is_some())) { self.channel = None } self.render() }
             "server" => {
                 let Some(k) = self.split(a) else { return };
@@ -1199,7 +1298,7 @@ impl App {
                 if first.is_some() { self.load(first) }
             }
             "send" => self.send(a),
-            "attach" => platform::pick_files(),
+            "attach" => { self.picking = cfg!(target_os = "android"); platform::pick_files() }
             "drop-file" => { if let Ok(i) = a.parse::<usize>() { if i < self.files.len() { self.files.remove(i); } } self.render_chat() }
             "typed" => self.typed(a),
             "cancel-context" => { if matches!(self.context.take(), Some(Context::Edit(_))) { self.ui.set_draft("".into()) } self.render_chat() }
@@ -1355,6 +1454,10 @@ impl App {
                     x.open_menu(if mic { "Microphone" } else { "Speakers" }, v)
                 })
             }
+            "lock-menu" => {
+                let v = LOCK_AFTER.iter().map(|(l, n)| { let b: MenuFn = Box::new(move |x| { x.store.data.lock_after = *n; x.save(); x.settings_ui() }); (*l, false, b) }).collect();
+                self.open_menu("Ask for a fingerprint again", v)
+            }
             "quality-menu" => {
                 let v = [("720p, 15 fps", 720, 15), ("720p, 30 fps", 720, 30), ("1080p, 30 fps", 1080, 30), ("1080p, 60 fps", 1080, 60), ("1440p, 30 fps", 1440, 30)].into_iter().map(|(l, h, f)| { let b: MenuFn = Box::new(move |x| { x.store.data.share_height = h; x.store.data.share_fps = f; x.save(); x.settings_ui() }); (l, false, b) }).collect();
                 self.open_menu("Your network may lower this", v)
@@ -1386,6 +1489,7 @@ impl App {
             }
             // Android's Back and the Escape key: undo one step at a time.
             "go-back" => {
+                if self.locked || self.ui.get_page() == "lock" && !self.ui.get_form_open() { if a == "leave" { platform::background() } return }
                 if self.ui.get_picker_open() { self.ui.set_picker_open(false) }
                 else if self.ui.get_compare_open() { self.ui.set_compare_open(false) }
                 else if self.ui.get_menu_open() { self.ui.set_menu_open(false) }
@@ -1398,16 +1502,38 @@ impl App {
                 else if self.ui.get_chat_open() && self.ui.get_page() == "chat" { self.ui.set_chat_open(false) }
                 else if a == "leave" { platform::background() }
             }
-            "unlock" => { self.ui.set_lock_note("".into()); self.unlock(Some(a)); self.settings_ui(); self.render() }
-            "lock-reset" => self.open_form("Forget everything?", "Without the password your saved sign-ins can't be opened. This removes them, and you sign in again.", "Remove them", true, &[], Box::new(|x, _| { x.vault.erase(&platform::Keys); x.home(); x.settings_ui() })),
+            "unlock" if self.locked => {
+                // Everything is still open underneath, so a second copy of the vault checks the password.
+                let ok = Vault::new(&platform::data_dir()).open(&platform::Keys, Some(a)).is_ok_and(|r| matches!(r, Opened::Accounts(_)));
+                if ok { self.left = None; self.uncover() } else { self.ui.set_lock_note("That's not the password".into()) }
+            }
+            "unlock" => { self.ui.set_lock_note("".into()); self.unlock(Some(a)); self.apply_stay(); self.settings_ui(); self.render() }
+            "lock-reset" => self.open_form("Forget everything?", "This removes your saved sign-ins from this device, and you sign in again.", "Remove them", true, &[], Box::new(|x, _| {
+                x.end_call();
+                x.vault.erase(&platform::Keys);
+                x.accs.clear();
+                (x.server, x.channel, x.list, x.left) = (None, None, None, None);
+                x.cache.clear();
+                x.locked = false;
+                x.ui.set_locked(false);
+                x.home();
+                x.lock_ui();
+                x.apply_stay();
+                x.settings_ui();
+                x.render()
+            })),
             "app-password" => {
                 let set = |x: &mut App, p: Option<String>| {
                     let list: Vec<Account> = x.accs.iter().map(|a| a.cfg.clone()).collect();
+                    // The password changes the key, so the fingerprint has to be given the new one.
+                    let again = x.vault.has_finger();
                     match x.vault.set_password(&platform::Keys, p.as_deref(), &list) {
                         Ok(()) => x.toast(if p.is_some() { "App password set. You'll need it each time the app starts." } else { "App password removed" }),
                         Err(vault::Error::Other(m)) => x.toast(&m),
                         Err(_) => {}
                     }
+                    if again && !x.vault.has_finger() { x.set_finger() }
+                    x.lock_ui();
                     x.apply_stay();
                     x.settings_ui()
                 };
@@ -1428,6 +1554,15 @@ impl App {
 
     /// The window is in front again: what's on screen now counts as read.
     pub fn came_back(&mut self) {
+        self.picking = false;
+        if self.locked {
+            let Some((t, ms)) = self.left.take() else { return };
+            // The first clock stops while the phone sleeps, and the second can be changed.
+            let away = t.elapsed().as_millis().max((rl_core::now_ms() - ms).unsigned_abs() as u128);
+            if away >= self.store.data.lock_after as u128 * 1000 { return self.ask_finger() }
+            self.locked = false;
+            self.ui.set_locked(false);
+        }
         self.check_video();
         self.apply_theme(false);
         self.render();
@@ -1457,8 +1592,14 @@ impl App {
         self.render_side();
     }
 
-    /// On Android a separate process does this, and it can't open sign-ins that need a password.
-    pub fn apply_stay(&mut self) { platform::stay(self.store.data.stay && !(cfg!(target_os = "android") && self.vault.has_password())) }
+    /// On Android a separate process does this. With a lock on, it gets the key once the app has been unlocked.
+    pub fn apply_stay(&mut self) {
+        let lock = self.vault.locks();
+        let locked = lock.0 || lock.1.is_some();
+        if locked && !self.vault.keeps() { return }
+        platform::stay_key(self.vault.key().filter(|_| locked && self.store.data.stay).as_ref().map_or(&[], |k| k.as_slice()));
+        platform::stay(self.store.data.stay)
+    }
 
     fn season(&mut self, s: Option<theme::Season>) {
         self.store.data.season_preview = s;
@@ -1476,6 +1617,7 @@ impl App {
 
     fn set(&mut self, k: &str, v: &str) {
         let on = !v.is_empty();
+        if k == "finger" { return if on { self.set_finger() } else { self.drop_finger() } }
         let s = &mut self.store.data;
         match k {
             "seasonal" => s.seasonal = on,
