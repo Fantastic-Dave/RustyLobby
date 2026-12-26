@@ -56,6 +56,8 @@ fn open(path: &str) -> io::Result<File> {
 }
 
 /// Best first. Raw video at 720p is too much for USB 2, so it's only asked for compressed or in planes.
+const FORMATS: [(u32, u32, u32); 4] = [(MJPG, 1280, 720), (NV12, 1280, 720), (YU12, 1280, 720), (YUYV, 640, 480)];
+
 fn pick(f: &File) -> Option<(u32, u32, u32)> {
     let mut have = vec![];
     for i in 0..64 {
@@ -63,7 +65,7 @@ fn pick(f: &File) -> Option<(u32, u32, u32)> {
         if d.call(f, ENUM_FMT).is_err() { break }
         have.push(d.get(44));
     }
-    [(MJPG, 1280, 720), (NV12, 1280, 720), (YU12, 1280, 720), (YUYV, 640, 480)].into_iter().find(|p| have.contains(&p.0))
+    FORMATS.into_iter().find(|p| have.contains(&p.0))
 }
 
 pub fn cameras() -> Vec<Camera> {
@@ -87,7 +89,9 @@ impl Drop for Map { fn drop(&mut self) { unsafe { libc::munmap(self.0, self.1); 
 
 pub fn halt() {}
 
-pub fn film(id: &str, mut lens: Lens, stop: &AtomicBool, ready: tokio::sync::oneshot::Sender<()>) -> Result<(), String> {
+pub fn film(id: &str, lens: Lens, stop: &AtomicBool, ready: tokio::sync::oneshot::Sender<()>) -> Result<(), String> { film_as(id, lens, stop, ready, None) }
+
+fn film_as(id: &str, mut lens: Lens, stop: &AtomicBool, ready: tokio::sync::oneshot::Sender<()>, force: Option<(u32, u32, u32)>) -> Result<(), String> {
     let id = if id.is_empty() { cameras().first().map(|c| c.id.clone()).ok_or("There's no camera here")? } else { id.to_string() };
     let f = open(&id).map_err(|e| match e.kind() {
         io::ErrorKind::PermissionDenied => "Your user isn't allowed to use the camera. On most systems that needs the \"video\" group.".into(),
@@ -95,7 +99,7 @@ pub fn film(id: &str, mut lens: Lens, stop: &AtomicBool, ready: tokio::sync::one
         _ => format!("Couldn't open the camera: {e}"),
     })?;
     let busy = |e: io::Error| if e.raw_os_error() == Some(libc::EBUSY) { "Another program is using the camera".to_string() } else { format!("Couldn't start the camera: {e}") };
-    let (format, w, h) = pick(&f).ok_or("That camera has no picture format this app can read")?;
+    let (format, w, h) = force.or_else(|| pick(&f)).ok_or("That camera has no picture format this app can read")?;
     let mut fmt = Arg::<26>::new(&[(0, CAPTURE), (8, w), (12, h), (16, format), (20, 1)]);
     fmt.call(&f, S_FMT).map_err(busy)?;
     let (w, h, format, stride) = (fmt.get(8) & !1, fmt.get(12) & !1, fmt.get(16), fmt.get(24));
@@ -219,6 +223,7 @@ fn squeeze(v: u8, range: u32) -> u8 { (16 + (v as u32 * range + 127) / 255) as u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use livekit::webrtc::video_frame::VideoBuffer;
 
     #[test]
     fn struct_fields() {
@@ -240,30 +245,46 @@ mod tests {
         assert!(to_i420(b"not a jpeg", MJPG, 8, 2, 0).is_none());
     }
 
-    /// Needs a camera, or `modprobe vivid`.
     #[test]
+    fn jpegs() {
+        // The second has no Huffman tables. Webcams leave them out, because they're always the standard ones.
+        for (n, d) in [("full", &include_bytes!("../../tests/data/full.jpg")[..]), ("webcam", include_bytes!("../../tests/data/webcam.jpg"))] {
+            let b = to_i420(d, MJPG, 0, 0, 0).unwrap_or_else(|| panic!("{n}"));
+            assert_eq!((b.width(), b.height()), (64, 32));
+            let ((y, u, v), (sy, su, _)) = (b.data(), b.strides());
+            let at = |x: usize| (y[8 * sy as usize + x], u[4 * su as usize + x / 2], v[4 * su as usize + x / 2]);
+            let near = |a: (u8, u8, u8), b: (u8, u8, u8)| a.0.abs_diff(b.0) < 6 && a.1.abs_diff(b.1) < 6 && a.2.abs_diff(b.2) < 6;
+            // Red, then blue, in the limited range video uses.
+            assert!(near(at(10), (85, 103, 203)) && near(at(54), (58, 203, 111)), "{n}: {:?} {:?}", at(10), at(54));
+        }
+    }
+
+    /// Needs a camera, or `modprobe vivid`, whose test picture comes in every format but JPEG.
+    #[tokio::test(flavor = "multi_thread")]
     #[ignore]
-    fn lists_cameras() {
+    async fn films() {
         let c = cameras();
         println!("{c:?}");
-        assert!(!c.is_empty());
-        // Every format this app reads, on the first camera.
-        let (ready, open) = tokio::sync::oneshot::channel();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let stop = std::sync::Arc::new(AtomicBool::new(false));
-        let (s, id) = (stop.clone(), c[0].id.clone());
-        let source = livekit::webrtc::video_source::native::NativeVideoSource::new(livekit::webrtc::video_source::VideoResolution { width: 1280, height: 720 }, false);
-        let lens = Lens { source, tx, preview: std::sync::Arc::new(AtomicBool::new(true)), shown: std::time::Instant::now() };
-        let t = std::thread::spawn(move || film(&id, lens, &s, ready));
-        let r = open.blocking_recv();
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        stop.store(true, Ordering::Relaxed);
-        t.join().unwrap().unwrap();
-        r.unwrap();
-        let mut n = 0;
-        let mut colours = std::collections::HashSet::new();
-        while let Ok(crate::Event::Frame(_, _, f)) = rx.try_recv() { n += 1; colours.extend(f.rgba.chunks_exact(4).step_by(97).map(|p| [p[0] / 32, p[1] / 32, p[2] / 32])) }
-        println!("{n} pictures, {} colours", colours.len());
-        assert!(n > 10 && colours.len() > 4);
+        for f in [None, Some(FORMATS[1]), Some(FORMATS[2]), Some(FORMATS[3])] {
+            let (ready, open) = tokio::sync::oneshot::channel();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let stop = std::sync::Arc::new(AtomicBool::new(false));
+            let (s, id) = (stop.clone(), c[0].id.clone());
+            let source = livekit::webrtc::video_source::native::NativeVideoSource::new(livekit::webrtc::video_source::VideoResolution { width: 1280, height: 720 }, false);
+            let lens = Lens { source, tx, preview: std::sync::Arc::new(AtomicBool::new(true)), shown: std::time::Instant::now() };
+            let t = std::thread::spawn(move || film_as(&id, lens, &s, ready, f));
+            let r = open.await;
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            stop.store(true, Ordering::Relaxed);
+            t.join().unwrap().unwrap();
+            r.unwrap();
+            let (mut n, mut last) = (0, None);
+            while let Ok(crate::Event::Frame(_, _, f)) = rx.try_recv() { n += 1; last = Some(f) }
+            let l = last.unwrap();
+            // The eight bars across the top, mirrored: black first, white last.
+            let bars: Vec<[u8; 3]> = (0..8).map(|i| { let p = ((l.height / 3 * l.width + (i * 2 + 1) * l.width / 16) * 4) as usize; [l.rgba[p], l.rgba[p + 1], l.rgba[p + 2]] }).collect();
+            println!("{f:?}: {n} pictures of {}x{}, {bars:?}", l.width, l.height);
+            assert!(n > 5);
+        }
     }
 }

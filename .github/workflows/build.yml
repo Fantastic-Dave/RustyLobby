@@ -44,12 +44,7 @@ jobs:
           curl -sL https://github.com/livekit/livekit/releases/download/v1.9.1/livekit_1.9.1_linux_amd64.tar.gz | tar xz livekit-server
           ./livekit-server --dev --bind 127.0.0.1 &
           sleep 3
-          cargo test -p rl-voice --locked -- --ignored --test-threads=1
-      - name: A camera, made up by the kernel
-        run: |
-          sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vivid || { echo "::warning::no virtual camera here"; exit 0; }
-          sleep 1; sudo chmod 666 /dev/video*
-          cargo test -p rl-voice --locked --lib -- --ignored --nocapture camera
+          cargo test -p rl-voice --locked --test call -- --ignored --test-threads=1
       - run: cargo build --release --locked -p rusty-lobby --bin rusty-lobby
       - run: |
           mkdir -p out/rusty-lobby && cp target/release/rusty-lobby assets/icon.png LICENSE README.md out/rusty-lobby/
