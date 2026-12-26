@@ -37,6 +37,7 @@ async fn talk(s: &mut [Side; 2], time: Duration) -> HashMap<usize, Vec<String>> 
             while let Ok(e) = s[i].1.try_recv() {
                 match e {
                     Event::Signal { data, .. } => s[1 - i].0.signal(format!("c{i}"), format!("u{i}"), data),
+                    Event::Ended(Some(e)) | Event::Problem(e) => panic!("{e}"),
                     Event::Speaking(who) => { heard.insert(i, who); }
                     _ => {}
                 }
@@ -89,7 +90,7 @@ async fn muted_while_sharing(mut s: [Side; 2], who: usize) {
         let l = tokio::task::spawn_blocking(|| speakers(1500));
         talk(&mut s, Duration::from_secs(2)).await;
         let l = l.await.unwrap();
-        eprintln!("LEVEL {on} {l}"); assert!(l < 30.0, "the microphone can be heard: {l}");
+        assert!(l < 30.0, "the microphone can be heard: {l}");
     }
 }
 
@@ -146,4 +147,25 @@ async fn comparing_filters() {
     }).await.expect("in time");
     assert_eq!(during, 1);
     assert!(seen[0].1 > 1000.0 && seen[1].1 < 100.0, "{seen:?}");
+}
+
+/// Buttons pressed while connecting used to be forgotten, and the app showed someone as muted who could be heard.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn muting_while_connecting() {
+    let _tone = Tone::start();
+    for (n, mute) in [false, true, true, true].into_iter().enumerate() {
+        let token = |who: &str| livekit_api::access_token::AccessToken::with_api_key("devkey", "secret").with_identity(who)
+            .with_grants(livekit_api::access_token::VideoGrants { room_join: true, room: format!("connecting{n}"), ..Default::default() }).to_jwt().unwrap();
+        let go = |who: &str| Voice::join("ws://127.0.0.1:7880".into(), token(who), None, Options { noise: Noise::Off, echo_cancellation: false, auto_gain: false, ..Default::default() });
+        let mut s = [go("u0"), go("u1")];
+        // Long enough for the task to start, and too short to be connected.
+        sleep(Duration::from_millis(3)).await;
+        if mute { s.iter().for_each(|x| x.0.mute(true)) }
+        talk(&mut s, Duration::from_secs(3)).await;
+        let l = tokio::task::spawn_blocking(|| speakers(1000)).await.unwrap();
+        assert_eq!(l > 1000.0, !mute, "muted: {mute}, heard {l}");
+        s.iter().for_each(|x| x.0.leave());
+        talk(&mut s, Duration::from_millis(500)).await;
+    }
 }

@@ -29,7 +29,7 @@ use livekit::{
     webrtc::{native::yuv_helper, video_frame::VideoRotation, video_track::RtcVideoTrack, video_stream::native::NativeVideoStream},
 };
 use media::{Media, Out};
-use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet, VecDeque}, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 #[derive(Clone, Debug)]
@@ -193,7 +193,7 @@ impl Shared {
     }
 }
 
-async fn run(url: String, token: String, key: Option<String>, opts: Options, mut cmds: UnboundedReceiver<Cmd>, tx: UnboundedSender<Event>) -> Result<(), String> {
+async fn run(url: String, token: String, key: Option<String>, mut opts: Options, mut cmds: UnboundedReceiver<Cmd>, tx: UnboundedSender<Event>) -> Result<(), String> {
     let mut ro = RoomOptions::default();
     // Screens are only downloaded when someone opens them.
     ro.auto_subscribe = false;
@@ -205,10 +205,17 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
     let audio = media::open_audio(&opts)?;
     let connect = Room::connect(&url, &token, ro);
     tokio::pin!(connect);
+    // Buttons work while connecting. Muting has to count before the microphone is first sent.
+    let mut early = VecDeque::new();
     let (room, mut events) = loop {
         tokio::select! {
             r = &mut connect => break r.map_err(|e| format!("Couldn't connect to voice: {e}"))?,
-            c = cmds.recv() => if matches!(c, Some(Cmd::Leave) | None) { return Ok(()) },
+            c = cmds.recv() => match c {
+                Some(Cmd::Leave) | None => return Ok(()),
+                Some(Cmd::Mute(on)) => opts.mute = on,
+                Some(Cmd::Deaf(on)) => { opts.deaf = on; early.push_back(Cmd::Deaf(on)) }
+                Some(c) => early.push_back(c),
+            },
         }
     };
     let deaf = opts.deaf;
@@ -232,7 +239,7 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
     formats::announce(&room);
     let result = loop {
         tokio::select! {
-            c = cmds.recv() => match match c { Some(c) => media.handle(c).await, None => Some(Cmd::Leave) } {
+            c = async { match early.pop_front() { Some(c) => Some(c), None => cmds.recv().await } } => match match c { Some(c) => media.handle(c).await, None => Some(Cmd::Leave) } {
                 Some(Cmd::Leave) => break Ok(()),
                 Some(Cmd::Deaf(on)) => { st.lock().unwrap().deaf = on; hearing(&room, &st) }
                 Some(Cmd::Silence(u, on)) => {
