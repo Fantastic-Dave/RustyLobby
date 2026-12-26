@@ -35,7 +35,7 @@ jobs:
         run: |
           # WebRTC's bundled C++ library needs clang 21 or later.
           wget -qO llvm.sh https://apt.llvm.org/llvm.sh && sudo bash llvm.sh 21
-          sudo apt-get install -y libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev libpulse-dev libglib2.0-dev libgl-dev libx11-dev libxext-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev libxtst-dev libdrm-dev libgbm-dev libva-dev
+          sudo apt-get install -y libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev libpulse-dev libglib2.0-dev libgl-dev libx11-dev libxext-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev libxtst-dev libdrm-dev libgbm-dev libva-dev pulseaudio pulseaudio-utils
           echo "CC=clang-21" >> "$GITHUB_ENV"; echo "CXX=clang++-21" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --workspace --locked
@@ -45,6 +45,7 @@ jobs:
           ./livekit-server --dev --bind 127.0.0.1 &
           sleep 3
           cargo test -p rl-voice --locked --test call -- --ignored --test-threads=1
+          tests/sound.sh
       - run: cargo build --release --locked -p rusty-lobby --bin rusty-lobby
       - run: |
           mkdir -p out/rusty-lobby && cp target/release/rusty-lobby assets/icon.png LICENSE README.md out/rusty-lobby/

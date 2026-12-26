@@ -61,6 +61,8 @@ pub fn notify(t: &str, b: &str) { if !visible() && !STAY.load(Ordering::Relaxed)
 pub fn pick_files() { simple("pickFiles") }
 pub fn call_started(_: &str) { simple("callStarted") }
 pub fn call_ended() { simple("callEnded") }
+/// Plays the filter comparison where calls play, without starting one.
+pub fn loudspeaker(on: bool) { call(|e, a| e.call_method(a, "loudspeaker", "(Z)V", &[JValue::Bool(on as jboolean)]).map(drop)) }
 pub fn share_stopped() { simple("stopShare") }
 pub fn background() { simple("toBackground") }
 pub fn visible() -> bool { VISIBLE.load(Ordering::Relaxed) }

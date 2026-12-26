@@ -143,6 +143,9 @@ public class MainActivity extends NativeActivity {
 
     void callEnded() { runOnUiThread(() -> stopService(new Intent(this, CallService.class))); }
 
+    /** A call routes its own sound, so this must not undo that. */
+    void loudspeaker(boolean on) { runOnUiThread(() -> { if (CallService.running == null) CallService.routeAudio(this, on); }); }
+
     void startShare(int height, int fps, boolean audio) {
         shareHeight = height; shareFps = fps; shareAudio = audio;
         runOnUiThread(() -> startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), SHARE));

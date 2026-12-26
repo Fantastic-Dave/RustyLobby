@@ -27,21 +27,32 @@ impl std::fmt::Debug for Account {
 pub enum Noise {
     Off,
     Basic,
+    Classic,
+    Gate,
+    Laughs,
     Light,
+    Balanced,
     Strong,
+    Maximum,
 }
 
 impl Noise {
-    pub const ALL: [(Noise, &'static str, &'static str); 4] = [
-        (Noise::Strong, "Strong", "Strong: only your voice"),
-        (Noise::Light, "Light", "Light: fans and hum, easy on the battery"),
-        (Noise::Basic, "Basic", "Basic: the usual filter in browsers"),
-        (Noise::Off, "Off", "Off: for music"),
+    /// With a name, and what it's good for.
+    pub const ALL: [(Noise, &'static str, &'static str); 9] = [
+        (Noise::Maximum, "Maximum", "very noisy rooms"),
+        (Noise::Strong, "Strong", "keyboards, pets and traffic"),
+        (Noise::Balanced, "Balanced", "close to Strong, less work"),
+        (Noise::Light, "Light", "fans and hum, easy on battery"),
+        (Noise::Laughs, "Lively", "Light, but keeps laughs and shouts"),
+        (Noise::Gate, "Gate", "voice untouched, pauses muted"),
+        (Noise::Classic, "Classic", "only steady hiss, no AI"),
+        (Noise::Basic, "Basic", "what browsers use"),
+        (Noise::Off, "Off", "nothing removed"),
     ];
 }
 
 impl Default for Noise {
-    /// Strong uses about four times the battery of Light.
+    /// Strong takes several times the work of Light.
     fn default() -> Self { if cfg!(target_os = "android") { Noise::Light } else { Noise::Strong } }
 }
 

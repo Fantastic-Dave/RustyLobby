@@ -6,6 +6,8 @@ export { Theme, PersonItem, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, 
 export struct ServerItem { key: string, name: string, initials: string, icon: image, has-icon: bool, net: string, unread: bool, mentions: int, selected: bool, offline: bool }
 // kind: 0 text, 1 voice, 2 announcement, 3 forum, 4 thread, 5 link, 6 stage, 10 category, 20 private, 30 someone in voice
 export struct ChannelItem { id: string, name: string, kind: int, unread: bool, mentions: int, selected: bool, note: string, avatar: image, has-avatar: bool, initials: string, presence: int, speaking: bool, muted: bool, deaf: bool, live: bool, closed: bool }
+/// One noise filter in the comparison.
+export struct FilterRow { id: string, name: string, note: string, chosen: bool, playing: bool }
 export struct MenuItem { id: string, label: string, danger: bool }
 export struct FormField { label: string, value: string, secret: bool, hint: string }
 export struct TileItem { id: string, name: string, avatar: image, has-avatar: bool, initials: string, speaking: bool, muted: bool, deaf: bool, live: bool, hand: bool, camera: bool, pic: image, has-pic: bool, feed: string, watching: bool }
@@ -200,6 +202,14 @@ export component App inherits Window {
     in-out property <bool> form-open;
     in-out property <bool> picker-open;
 
+    in-out property <bool> compare-open;
+    in property <[FilterRow]> compare-rows;
+    /// 0 before recording, 1 during, 2 with something to play.
+    in property <int> compare-step;
+    in property <float> compare-level;
+    in property <int> compare-left;
+    in property <string> compare-note;
+
     in property <bool> set-seasonal;
     in property <bool> set-effects;
     in property <string> set-season;
@@ -248,6 +258,7 @@ export component App inherits Window {
     changed menu-open => { if !root.menu-open { keys.focus(); } }
     changed form-open => { keys.focus(); }
     changed picker-open => { keys.focus(); }
+    changed compare-open => { keys.focus(); if !root.compare-open { root.act("compare-close", "", ""); } }
     keys := FocusScope {
         key-pressed(e) => {
             if e.text == Key.Back { root.act("go-back", "leave", ""); return accept; }
@@ -567,6 +578,7 @@ export component App inherits Window {
                     if root.desktop: HorizontalLayout { Text { text: "Speakers"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-speaker; max-width: 260px; clicked => { root.act("speaker-menu", "", ""); } } }
                     HorizontalLayout { spacing: 8px; Text { text: "Camera"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: "Choose"; clicked => { root.act("camera-menu", "", ""); } } }
                     HorizontalLayout { spacing: 8px; Text { text: "Noise cancelling"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-noise; clicked => { root.act("noise-menu", "", ""); } } }
+                    Btn { text: "Compare filters on my voice"; clicked => { root.act("compare", "", ""); } }
                     Text { text: "Runs on this device. Your voice isn't sent anywhere else for it."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
                     Toggle { label: "Echo cancellation"; on: root.set-echo; toggled(b) => { root.act("set", "echo", b ? "1" : ""); } }
                     Toggle { label: "Even out my volume"; on: root.set-gain; toggled(b) => { root.act("set", "gain", b ? "1" : ""); } }
@@ -666,6 +678,38 @@ export component App inherits Window {
                         Text { x: 12px; width: parent.width - 24px; text: m.label; color: m.danger ? Theme.danger : Theme.text; font-size: Theme.body; overflow: elide; }
                         mt := TouchArea { mouse-cursor: pointer; clicked => { root.menu-open = false; root.act("menu", m.id, ""); } }
                     }
+                }
+            }
+        }
+    }
+
+    if root.compare-open: Rectangle {
+        background: #00000099;
+        TouchArea { }
+        Rectangle {
+            y: max(root.top-gap + 12px, (root.height - root.bottom-gap - self.height) / 2);
+            width: min(root.width - 24px, 440px); height: min(root.height - root.top-gap - root.bottom-gap - 24px, cl.preferred-height + (root.compare-step == 2 ? (root.compare-rows.length - 1) * 54px : 0px)); background: Theme.side; border-radius: 14px; clip: true;
+            cl := VerticalLayout { padding: 18px; spacing: 12px;
+                Text { text: "Compare noise filters"; color: Theme.text; font-size: 18px * Theme.scale; font-weight: 700; wrap: word-wrap; }
+                Text { text: root.compare-note; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
+                if root.compare-step == 1: Rectangle { height: 10px; border-radius: 5px; background: Theme.input; clip: true;
+                    accessible-role: progress-indicator; accessible-label: "Microphone level"; accessible-value: root.compare-level; accessible-value-maximum: 1;
+                    Rectangle { x: 0; width: parent.width * min(1, root.compare-level); border-radius: 5px; background: Theme.good; }
+                }
+                if root.compare-step == 2: Flickable { vertical-stretch: 1; min-height: 54px; preferred-height: 0px; viewport-height: rows.preferred-height;
+                    rows := VerticalLayout { width: parent.width;
+                        for r in root.compare-rows: Rectangle { height: 54px; border-radius: 8px; background: r.playing ? Theme.hover : transparent;
+                            HorizontalLayout { padding-left: 4px; padding-right: 4px; spacing: 8px;
+                                VerticalLayout { alignment: center; IconButton { size: 38px; tint: Theme.text; fill: Theme.card; icon: r.playing ? @image-url("icons/stop.svg") : @image-url("icons/play.svg"); label: (r.playing ? "Stop " : "Play ") + r.name; clicked => { root.act("compare-play", r.id, ""); } } }
+                                VerticalLayout { alignment: center; horizontal-stretch: 1; Text { text: r.name; color: Theme.text; font-size: Theme.body; font-weight: 600; overflow: elide; } Text { text: r.note; color: Theme.muted; font-size: Theme.small; overflow: elide; } }
+                                VerticalLayout { alignment: center; Btn { text: r.chosen ? "In use" : "Use"; primary: r.chosen; clicked => { root.act("noise", r.id, ""); } } }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout { spacing: 8px;
+                    Btn { text: "Close"; horizontal-stretch: 1; clicked => { root.compare-open = false; } }
+                    if root.compare-step != 1: Btn { text: root.compare-step == 2 ? "Record again" : "Record"; primary: root.compare-step == 0; horizontal-stretch: 1; clicked => { root.act("compare-record", "", ""); } }
                 }
             }
         }

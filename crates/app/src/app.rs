@@ -110,6 +110,8 @@ pub struct App {
     pub fresh: Option<Id>,
     pub call: Option<Call>,
     pub waiting_call: Option<(u32, Id)>,
+    /// The noise filter comparison: its serial, and what's playing.
+    pub check: Option<(rl_voice::Check, u64, Option<rl_core::settings::Noise>)>,
     pub serial: u64,
     menu: Vec<MenuFn>,
     form: Option<FormFn>,
@@ -140,6 +142,7 @@ pub struct Models {
     pub messages: Rc<VecModel<MsgItem>>,
     pub people: Rc<VecModel<PersonItem>>,
     pub tiles: Rc<VecModel<TileItem>>,
+    pub filters: Rc<VecModel<crate::FilterRow>>,
 }
 
 pub fn key(acc: u32, id: &str) -> String {
@@ -151,12 +154,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let store = Store::open(&platform::data_dir());
     let vault = Vault::new(&platform::data_dir());
     let http = rl_core::rest::http_client();
-    let models = Models { servers: Default::default(), channels: Default::default(), messages: Default::default(), people: Default::default(), tiles: Default::default() };
+    let models = Models { servers: Default::default(), channels: Default::default(), messages: Default::default(), people: Default::default(), tiles: Default::default(), filters: Default::default() };
     ui.set_servers(ModelRc::from(models.servers.clone()));
     ui.set_channels(ModelRc::from(models.channels.clone()));
     ui.set_messages(ModelRc::from(models.messages.clone()));
     ui.set_people(ModelRc::from(models.people.clone()));
     ui.set_tiles(ModelRc::from(models.tiles.clone()));
+    ui.set_compare_rows(ModelRc::from(models.filters.clone()));
     ui.set_desktop(!cfg!(target_os = "android"));
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     // Deferred, because an action can change the very list that raised it.
@@ -166,7 +170,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let handle = ui.clone_strong();
     let mut app = App {
         ui, store, vault, accs: vec![], next: 1, pics: Pics::new(rl_core::rest::media_client()), http, server: None, channel: None, last_channel: HashMap::new(), closed: HashSet::new(), loading: false, list: None, context: None, files: vec![], pending: vec![],
-        reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_net: Net::Fluxer, api_open: None, models, cache: HashMap::new(), pic_timer: false, save_soon: false, video_on: true,
+        reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, check: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_net: Net::Fluxer, api_open: None, models, cache: HashMap::new(), pic_timer: false, save_soon: false, video_on: true,
     };
     app.apply_theme(true);
     app.unlock(None);
@@ -1238,6 +1242,11 @@ impl App {
             "hand" => self.hand(),
             "call-menu" => self.call_menu(),
             "noise-menu" => self.noise_menu(),
+            "noise" => self.pick_noise(a),
+            "compare" => self.compare(),
+            "compare-record" => self.compare_record(),
+            "compare-play" => self.compare_play(a),
+            "compare-close" => self.stop_check(),
             "camera-menu" => self.camera_menu(),
             "battery" => platform::allow_battery(),
             "watch" => {
@@ -1364,6 +1373,7 @@ impl App {
             // Android's Back and the Escape key: undo one step at a time.
             "go-back" => {
                 if self.ui.get_picker_open() { self.ui.set_picker_open(false) }
+                else if self.ui.get_compare_open() { self.ui.set_compare_open(false) }
                 else if self.ui.get_menu_open() { self.ui.set_menu_open(false) }
                 else if self.ui.get_form_open() { self.ui.set_form_open(false) }
                 else if self.call.as_ref().is_some_and(|c| c.big.is_some()) && self.ui.get_page() == "call" { self.act("unwatch", "", "") }

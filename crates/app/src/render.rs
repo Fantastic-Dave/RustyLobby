@@ -35,7 +35,7 @@ impl Names for Look<'_> {
 }
 
 /// Keeps matching rows at both ends and replaces only the middle.
-fn sync<T: Clone + PartialEq + 'static>(m: &Rc<VecModel<T>>, new: Vec<T>) {
+pub fn sync<T: Clone + PartialEq + 'static>(m: &Rc<VecModel<T>>, new: Vec<T>) {
     let old = m.row_count();
     let same = |i: usize, j: usize| m.row_data(i).as_ref() == Some(&new[j]);
     let head = (0..old.min(new.len())).take_while(|i| same(*i, *i)).count();

@@ -23,13 +23,27 @@ An independent project, not made or endorsed by Fluxer or Stoat.
 
 ## Noise cancelling
 
+Pick one in Settings, or in a call from its menu. *Compare filters on my voice* in Settings records six seconds and plays them back through each one, the way others would hear you. The recording never leaves the app's memory.
+
 | Setting | What it is | Delay added | CPU for each second of sound |
 | --- | --- | --- | --- |
-| Strong | [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet), rewritten here for one voice at a time | 30 ms | 43 ms |
+| Maximum | Strong, then Light on what's left | 40 ms | 58 ms |
+| Strong | [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet), rewritten here for one voice at a time | 30 ms | 46 ms |
+| Balanced | [DTLN](https://github.com/breizhn/DTLN), rewritten here. It works up to 8 kHz, and what's above follows along | 32 ms | 31 ms |
 | Light | [RNNoise](https://github.com/jneem/nnnoiseless) | 10 ms | 6 ms |
+| Lively | RNNoise with [weights](https://github.com/GregorR/rnnoise-models) trained to keep laughing and other human sounds | 10 ms | 5 ms |
+| Gate | Mutes the pauses and leaves your voice exactly as it is | 40 ms | 7 ms |
+| Classic | No AI. Learns the steady background and subtracts it | 10 ms | 1 ms |
 | Basic | WebRTC's own filter | none | almost none |
 
-Measured on one core of a cloud server. On a recording with speech at 6 dB over noise, Light reached 15 dB and Strong 20 dB. Desktops start with Strong and phones with Light. If a device can't keep up with Strong during a call, the app switches to Light and says so.
+Measured on one core of a cloud server. Two noisy recordings with speech 6 to 7 dB over the noise came out like this, in dB, where more is cleaner:
+
+| | Before | Maximum | Strong | Balanced | Light | Lively |
+| --- | --- | --- | --- | --- | --- | --- |
+| First noise | 6 | 14 | 15 | 15 | 9 | 8 |
+| Second noise | 7 | 18 | 16 | 15 | 17 | 13 |
+
+Maximum also takes 25 dB more than Strong out of the pauses. Gate and Classic aren't in the table because they hardly touch noise under speech. Desktops start with Strong and phones with Light. If a device can't keep up during a call, the app switches to an easier one and says so.
 
 ## Not there yet
 
@@ -79,4 +93,4 @@ To sign Android builds with your own key, so updates install over each other, ad
 
 ## Licence
 
-MIT. The interface uses [Slint](https://slint.dev) under its royalty-free licence. The network in `crates/denoise/model` is DeepFilterNet's, under MIT, and `vendor/webrtc-sys` is LiveKit's, under Apache-2.0.
+MIT. The interface uses [Slint](https://slint.dev) under its royalty-free licence. The networks in `crates/denoise/model` are DeepFilterNet's and DTLN's, both under MIT, and one of the rnnoise-models, whose author says they aren't subject to copyright. `vendor/webrtc-sys` is LiveKit's, under Apache-2.0.

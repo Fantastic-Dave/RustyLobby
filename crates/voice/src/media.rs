@@ -70,7 +70,7 @@ pub(crate) struct Media {
 pub(crate) enum Stopped {
     Share,
     Camera(String),
-    TooSlow,
+    TooSlow(Noise),
 }
 
 /// Opens the sound hardware with the person's choices.
@@ -155,12 +155,12 @@ impl Media {
 
     /// Waits for something to end by itself. Safe to cancel.
     pub async fn stopped(&mut self) -> Stopped {
-        let slow = self.noise == Noise::Strong;
+        let slow = self.noise.heavy();
         tokio::select! {
             // The shared window closed, or Android's own Stop button was pressed.
             _ = share::ended(&mut self.sharing) => Stopped::Share,
             why = camera::ended(&mut self.filming) => Stopped::Camera(why),
-            _ = async { loop { tokio::time::sleep(Duration::from_secs(5)).await; if mic::too_slow() { break } } }, if slow => Stopped::TooSlow,
+            n = async { loop { tokio::time::sleep(Duration::from_secs(5)).await; if let Some(n) = mic::swapped() { break n } } }, if slow => Stopped::TooSlow(n),
         }
     }
 
@@ -172,7 +172,7 @@ impl Media {
                 self.say(Event::Filming(false));
                 if !why.is_empty() { self.say(Event::Problem(why)) }
             }
-            Stopped::TooSlow => { self.noise = Noise::Light; self.say(Event::Problem("Strong noise cancelling is too much for this device, so Light is on".into())) }
+            Stopped::TooSlow(n) => { self.say(Event::Eased(n)); self.noise = n }
         }
     }
 

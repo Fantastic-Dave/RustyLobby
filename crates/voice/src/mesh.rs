@@ -102,6 +102,9 @@ enum From {
 struct Pc {
     pc: PeerConnection,
     slots: Vec<RtpTransceiver>,
+    /// Sits in the slot for the screen's sound while there is none. An empty sound slot gets the microphone from
+    /// WebRTC, even a muted one, and keeps getting it once the screen's sound arrives. This source never says anything.
+    hush: MediaStreamTrack,
 }
 
 impl Drop for Pc { fn drop(&mut self) { self.pc.close() } }
@@ -300,16 +303,21 @@ impl Mesh {
         let f = self.local.rt.pc_factory();
         let pc = f.create_peer_connection(self.config.clone()).map_err(|e| e.to_string())?;
         let mut slots = vec![];
+        // Without a queue nothing is ever sent.
+        let hush: MediaStreamTrack = f.create_audio_track("hush", NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 0)).into();
         for (name, _, kind) in SLOTS {
             if answering {
                 // Only slots made this way pair up with the ones in the other side's offer.
                 let t: MediaStreamTrack = match kind {
+                    _ if name == SLOTS[SCREEN_SOUND].0 => hush.clone(),
                     MediaType::Audio => f.create_audio_track(name, NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100)).into(),
                     _ => f.create_video_track(name, NativeVideoSource::new(VideoResolution { width: 320, height: 180 }, false)).into(),
                 };
                 pc.add_track(t, &["mesh"]).map_err(|e| e.to_string())?;
             } else {
-                slots.push(pc.add_transceiver_for_media(kind, RtpTransceiverInit { direction: RtpTransceiverDirection::SendRecv, stream_ids: vec!["mesh".into()], send_encodings: vec![] }).map_err(|e| e.to_string())?);
+                let t = pc.add_transceiver_for_media(kind, RtpTransceiverInit { direction: RtpTransceiverDirection::SendRecv, stream_ids: vec!["mesh".into()], send_encodings: vec![] }).map_err(|e| e.to_string())?;
+                if name == SLOTS[SCREEN_SOUND].0 { t.sender().set_track(Some(hush.clone())).map_err(|e| e.to_string())? }
+                slots.push(t);
             }
         }
         let (tx, who) = (self.back.clone(), id.to_string());
@@ -318,7 +326,7 @@ impl Mesh {
         pc.on_connection_state_change(Some(Box::new(move |s| { let _ = tx.send(From::Link(who.clone(), round, s)); })));
         let p = self.peers.get_mut(id).ok_or("gone")?;
         p.readers = Default::default();
-        p.pc = Some(Pc { pc: pc.clone(), slots });
+        p.pc = Some(Pc { pc: pc.clone(), slots, hush });
         p.round = round;
         (p.answered, p.restarting, p.up) = (false, false, false);
         p.deadline = Some((Instant::now() + SETUP, true));
@@ -351,7 +359,7 @@ impl Mesh {
         if fresh {
             let t = pc.transceivers();
             if t.len() != 4 || t.iter().any(|t| t.mid().is_none()) { return Err("the other app laid out its call differently".into()) }
-            for t in &t { let _ = t.sender().set_track(None); }
+            for t in &t[..SCREEN_SOUND] { let _ = t.sender().set_track(None); }
             if let Some(p) = self.peers.get_mut(id).and_then(|p| p.pc.as_mut()) { p.slots = t }
             self.ready(id);
         }
@@ -436,7 +444,8 @@ impl Mesh {
             for (i, t) in pc.slots.iter().enumerate() {
                 let s = t.sender();
                 let m = l[i].as_ref().filter(|_| p.wanted.contains(&sid(&self.me, i)));
-                if s.track().map(|t| t.id()) != m.map(|m| m.track.id()) { let _ = s.set_track(m.map(|m| m.track.clone())); }
+                let want = m.map(|m| &m.track).or((i == SCREEN_SOUND).then_some(&pc.hush));
+                if s.track().map(|t| t.id()) != want.map(|t| t.id()) { let _ = s.set_track(want.cloned()); }
                 let Some(m) = m else { continue };
                 let cap = match i { CAMERA => CAMERA_TOTAL / self.peers.len().max(1) as u64, SCREEN => SCREEN_TOTAL / watchers, _ => continue };
                 let mut par = s.parameters();

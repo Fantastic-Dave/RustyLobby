@@ -1,8 +1,8 @@
 //! Joining calls, and everything the call screen does.
 
-use crate::{app::{go, post, rt, with, App, Call, MenuFn}, platform};
+use crate::{FilterRow, app::{go, post, rt, with, App, Call, MenuFn}, platform};
 use rl_core::{fluxer::StageChange, settings::Noise, ChannelKind, Event, Id, Net, StageRole, VoiceGrant};
-use rl_voice::{Direct, Event as VEvent, Feed, Options, Voice};
+use rl_voice::{Check, CheckEvent, Direct, Kind, Event as VEvent, Feed, Options, Voice};
 use std::{collections::{HashMap, HashSet}, sync::{atomic::{AtomicBool, Ordering}, Arc}, time::Duration};
 
 impl App {
@@ -15,6 +15,8 @@ impl App {
     }
 
     fn join_now(&mut self, acc: u32, ch: Id, mic: bool, direct: bool) {
+        self.ui.set_compare_open(false);
+        self.stop_check();
         self.end_call();
         let Some(a) = self.acc(acc) else { return };
         let Some(c) = a.state.channels.get(&ch).cloned() else { return };
@@ -151,6 +153,10 @@ impl App {
                 self.tell_voice()
             }
             VEvent::Signal { to, data } => { if let Some(cl) = self.call.as_ref().and_then(|c| self.client(c.acc)) { cl.voice_signal(&to, data) } return }
+            VEvent::Eased(n) => {
+                let name = Noise::ALL.iter().find(|x| noise(x.0) == n).map_or("", |x| x.1);
+                self.toast(&format!("That noise filter is too much for this device, so {name} is on for this call"))
+            }
             VEvent::Problem(m) => self.toast(&m),
         }
         self.render_side();
@@ -210,17 +216,89 @@ impl App {
 
     pub fn noise_menu(&mut self) {
         let now = self.store.data.noise;
-        let labels: Vec<String> = Noise::ALL.iter().map(|(n, _, l)| if *n == now { format!("{l}  ✓") } else { l.to_string() }).collect();
+        let labels: Vec<String> = Noise::ALL.iter().map(|(n, name, note)| format!("{name}: {note}{}", if *n == now { "  ✓" } else { "" })).collect();
         let items = Noise::ALL.iter().zip(&labels).map(|((n, ..), l)| {
-            let f: MenuFn = Box::new(move |x| {
-                x.store.data.noise = *n;
-                x.save();
-                x.settings_ui();
-                if let Some(v) = x.call.as_ref().and_then(|c| c.voice.as_ref()) { v.noise(noise(*n)) }
-            });
+            let f: MenuFn = Box::new(move |x| x.set_noise(*n));
             (l.as_str(), false, f)
         }).collect();
         self.open_menu("Noise cancelling", items)
+    }
+
+    fn set_noise(&mut self, n: Noise) {
+        self.store.data.noise = n;
+        self.save();
+        self.settings_ui();
+        if let Some(v) = self.call.as_ref().and_then(|c| c.voice.as_ref()) { v.noise(noise(n)) }
+        self.render_filters();
+    }
+
+    /// From the comparison, by place in the list.
+    pub fn pick_noise(&mut self, i: &str) {
+        if let Some(n) = i.parse().ok().and_then(|i: usize| Noise::ALL.get(i)) { self.set_noise(n.0) }
+    }
+
+    pub fn compare(&mut self) {
+        if self.call.is_some() { return self.toast("Leave the call first. In a call you can switch filters right away from its menu.") }
+        self.ui.set_compare_step(0);
+        self.ui.set_compare_note("Talk for six seconds with your usual noise going, such as a fan, a keyboard or the TV. Then play it back through each filter. The recording stays in this app's memory and is gone when you close this.".into());
+        self.ui.set_compare_open(true);
+    }
+
+    pub fn compare_record(&mut self) {
+        if let Some(c) = &self.check { return c.0.record() }
+        platform::with_mic(|a, ok| {
+            if !a.ui.get_compare_open() || a.call.is_some() { return }
+            if !ok { return a.ui.set_compare_note("Rusty Lobby isn't allowed to use the microphone. You can change that in your phone's settings.".into()) }
+            let s = &a.store.data;
+            let o = Options { echo_cancellation: s.echo_cancellation, auto_gain: s.auto_gain, mic: s.mic.clone(), speaker: s.speaker.clone(), ..Default::default() };
+            let _rt = rt().enter();
+            a.serial += 1;
+            let serial = a.serial;
+            platform::loudspeaker(true);
+            let (c, mut rx) = Check::new(o);
+            c.record();
+            a.check = Some((c, serial, None));
+            rt().spawn(async move { while let Some(e) = rx.recv().await { post(move |a| a.on_check(serial, e)) } });
+        });
+    }
+
+    fn on_check(&mut self, serial: u64, e: CheckEvent) {
+        let Some(c) = self.check.as_mut().filter(|c| c.1 == serial) else { return };
+        match e {
+            CheckEvent::Recording(level, left) => {
+                if self.ui.get_compare_step() != 1 { self.ui.set_compare_step(1) }
+                // Speech is quiet on a straight scale.
+                self.ui.set_compare_level(level.sqrt());
+                self.ui.set_compare_note(format!("Recording. Keep talking for {left} more second{}.", if left == 1 { "" } else { "s" }).into());
+            }
+            CheckEvent::Recorded(loud) => {
+                self.ui.set_compare_note(if loud { "Press play to hear how each one makes you sound to others." } else { "That was almost silent. Check the microphone and record again." }.into());
+                self.ui.set_compare_step(2);
+                self.render_filters();
+            }
+            CheckEvent::Playing(n, fast) => {
+                c.2 = Noise::ALL.iter().map(|x| x.0).find(|x| noise(*x) == n);
+                let name = c.2.and_then(|n| Noise::ALL.iter().find(|x| x.0 == n)).map_or("", |x| x.1);
+                self.ui.set_compare_note(if fast { format!("Playing: {name}") } else { format!("Playing: {name}. It's too much work for this device in a call, so pick another one.") }.into());
+                self.render_filters();
+            }
+            CheckEvent::Stopped => { c.2 = None; self.render_filters() }
+            CheckEvent::Failed(e) => { self.stop_check(); self.ui.set_compare_step(0); self.ui.set_compare_note(e.into()) }
+        }
+    }
+
+    pub fn compare_play(&mut self, i: &str) {
+        let (Some(n), Some(c)) = (i.parse().ok().and_then(|i: usize| Noise::ALL.get(i)), &self.check) else { return };
+        if c.2 == Some(n.0) { c.0.stop() } else { c.0.play(noise(n.0)) }
+    }
+
+    /// Closes the microphone and forgets the recording.
+    pub fn stop_check(&mut self) { if self.check.take().is_some() { platform::loudspeaker(false) } }
+
+    fn render_filters(&mut self) {
+        let Some(c) = &self.check else { return };
+        let rows: Vec<FilterRow> = Noise::ALL.iter().enumerate().map(|(i, (n, name, note))| FilterRow { id: i.to_string().into(), name: (*name).into(), note: format!("{}{}", note[..1].to_uppercase(), &note[1..]).into(), chosen: *n == self.store.data.noise, playing: c.2 == Some(*n) }).collect();
+        crate::render::sync(&self.models.filters, rows);
     }
 
     pub fn call_menu(&mut self) {
@@ -281,5 +359,16 @@ impl App {
 fn later_menu(f: impl FnOnce(&mut App) + 'static, _: &mut App) { crate::app::later(f) }
 
 fn noise(n: Noise) -> rl_voice::Noise {
-    match n { Noise::Off => rl_voice::Noise::Off, Noise::Basic => rl_voice::Noise::Basic, Noise::Light => rl_voice::Noise::Light, Noise::Strong => rl_voice::Noise::Strong }
+    use rl_voice::Noise as V;
+    match n {
+        Noise::Off => V::Off,
+        Noise::Basic => V::Basic,
+        Noise::Classic => V::With(Kind::Classic),
+        Noise::Gate => V::With(Kind::Gate),
+        Noise::Laughs => V::With(Kind::Laughs),
+        Noise::Light => V::With(Kind::Light),
+        Noise::Balanced => V::With(Kind::Balanced),
+        Noise::Strong => V::With(Kind::Strong),
+        Noise::Maximum => V::With(Kind::Maximum),
+    }
 }

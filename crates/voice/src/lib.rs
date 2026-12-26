@@ -1,6 +1,7 @@
 //! Voice, video and screen sharing over LiveKit, which both networks use.
 
 mod camera;
+mod check;
 mod formats;
 mod media;
 mod mesh;
@@ -15,7 +16,8 @@ pub use share::android;
 pub use camera::{android_frame, android_lost};
 pub use camera::{cameras, Camera, PATTERN};
 pub use mesh::Direct;
-pub use mic::{level as mic_level, Noise};
+pub use check::{Check, CheckEvent};
+pub use mic::{level as mic_level, Kind, Noise};
 pub use share::{sources, Source, SourceKind};
 
 use futures_util::StreamExt;
@@ -51,7 +53,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { mute: false, deaf: false, noise: Noise::Light, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), share_fps: 30, share_height: 1080, share_audio: true, listen_only: false, devices: true }
+        Options { mute: false, deaf: false, noise: Noise::default(), echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), share_fps: 30, share_height: 1080, share_audio: true, listen_only: false, devices: true }
     }
 }
 
@@ -80,6 +82,8 @@ pub enum Event {
     Sharing(bool),
     /// Your own camera is on. Its picture comes as a `Frame` with an empty user.
     Filming(bool),
+    /// The noise filter was too much for this device, so an easier one took over.
+    Eased(Noise),
     Problem(String),
     /// Direct calls only: pass this to the other person's connection.
     Signal { to: String, data: serde_json::Value },

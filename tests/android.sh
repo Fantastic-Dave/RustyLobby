@@ -80,10 +80,46 @@ p=$(adb shell pidof $app | tr -d '\r'); a=$(adb shell cat /proc/$p/stat | awk '{
 echo "CPU while idle: $((b - a)) hundredths of a second in 20 s"
 adb logcat -d | grep -E "RustyLobby|AndroidRuntime" | tail -30 || true
 
+# ---- comparing noise filters: records and plays without a call
+adb shell settings put system user_rotation 0; sleep 4
+px() { python3 -c "print(round($1 * $(adb shell wm density | grep -o '[0-9]*' | tail -1) / 160))"; }
+bottom=$(adb shell dumpsys window displays | grep -oE 'navigationBars[^,]*frame=\[0,[0-9]+\]' | head -1 | grep -oE '[0-9]+\]$' | tr -d ']'); bottom=${bottom:-$((2400 - $(px 24)))}
+mic() { adb shell appops get $app RECORD_AUDIO | grep -c running || true; }
+adb shell input tap $((1080 - $(px 26))) $((bottom - $(px 28))); sleep 2
+# Buttons as wide as the page: battery saving, then this one. Scrolls until both show.
+for _ in 1 2 3 4 5 6 7 8; do
+    adb exec-out screencap -p > /tmp/screen.png
+    at=$(python3 -c "
+from PIL import Image
+i = Image.open('/tmp/screen.png').convert('RGB'); d = $(px 100) / 100; w, h = i.size; back = i.getpixel((int(6 * d), h // 2)); found, run = [], 0
+for y in range(h):
+    a, b = i.getpixel((int(24 * d), y)), i.getpixel((w - int(24 * d), y))
+    if a == b != back: run += 1
+    else:
+        if 34 * d < run < 46 * d: found.append(y - run // 2)
+        run = 0
+print(found[1] if len(found) > 1 and found[1] < h * 0.85 else '')")
+    [ -n "$at" ] && break
+    adb shell input swipe 540 1500 540 1100 600; sleep 1.5
+done
+[ -n "$at" ] || fail "couldn't find the button to compare filters"
+adb shell input tap 540 "$at"; sleep 2; drawn "comparing filters"
+# Its Record button is the only bright patch of colour.
+at=$(python3 -c "
+from PIL import Image
+import colorsys
+i = Image.open('/tmp/screen.png').convert('RGB'); p = [(x, y) for x in range(0, i.width, 6) for y in range(i.height // 4, i.height * 3 // 4, 6) for c in [i.getpixel((x, y))] if max(c) > 150 and max(c) - min(c) > 90]
+print(sum(a for a, _ in p) // len(p), sum(b for _, b in p) // len(p))") || fail "no Record button"
+adb shell input tap $at; sleep 3; [ "$(mic)" = 1 ] || fail "not recording"; drawn "recording"
+sleep 8; [ "$(mic)" = 0 ] || fail "the microphone stayed on"; alive "after recording"; drawn "filters to play"
+# The rows start below the title. Any of the first few will do.
+adb shell input tap $(px 52) $((bottom / 2)); sleep 3; alive "while playing"; drawn "playing"
+adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2; alive "after comparing"
+echo "ok: compared filters"
+
 # ---- your own camera, in a direct call: that needs no media server
 adb shell settings put system user_rotation 0; sleep 4
 say() { curl -s -XPOST localhost:9100/say -d "$1"; }
-px() { python3 -c "print(round($1 * $(adb shell wm density | grep -o '[0-9]*' | tail -1) / 160))"; }
 top=$(adb shell dumpsys window displays | grep -oE 'statusBars[^,]*frame=\[0,0\]\[[0-9]+,[0-9]+\]' | head -1 | grep -oE '[0-9]+\]$' | tr -d ']'); top=${top:-$(px 24)}
 nav=$(adb shell dumpsys window displays | grep -oE 'navigationBars[^,]*frame=\[0,[0-9]+\]' | head -1 | grep -oE '[0-9]+\]$' | tr -d ']'); nav=${nav:-$((2400 - $(px 24)))}
 echo "screen between $top and $nav"

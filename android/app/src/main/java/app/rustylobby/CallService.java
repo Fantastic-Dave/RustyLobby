@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -32,7 +33,7 @@ import android.view.Display;
 /** Keeps a call alive in the background, and captures the screen while it's being shared. */
 public class CallService extends Service {
     static final String CALL = "call", SHARE = "share", HANG_UP = "hangup";
-    private static CallService running;
+    static CallService running;
 
     private MediaProjection projection;
     private VirtualDisplay display;
@@ -209,8 +210,10 @@ public class CallService extends Service {
     }
 
     /** Calls start on the loudspeaker unless something is plugged in or paired. */
-    private void routeAudio(boolean on) {
-        AudioManager am = getSystemService(AudioManager.class);
+    private void routeAudio(boolean on) { routeAudio(this, on); }
+
+    static void routeAudio(Context c, boolean on) {
+        AudioManager am = c.getSystemService(AudioManager.class);
         am.setMode(on ? AudioManager.MODE_IN_COMMUNICATION : AudioManager.MODE_NORMAL);
         if (Build.VERSION.SDK_INT >= 31) {
             if (!on) { am.clearCommunicationDevice(); return; }

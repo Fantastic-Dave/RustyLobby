@@ -92,6 +92,8 @@ pub fn with_mic(then: impl FnOnce(&mut crate::app::App, bool) + 'static) {
 
 pub fn call_started(_: &str) {}
 pub fn call_ended() {}
+/// Phones would play it next to the ear.
+pub fn loudspeaker(_: bool) {}
 pub fn share_stopped() {}
 
 /// Android needs consent before capturing; desktops go straight ahead.

@@ -1,11 +1,11 @@
-//! `clean light|strong in.wav out.wav`: 48 kHz mono 16-bit. Prints how long each 10 ms took.
+//! `clean strong|light|... in.wav out.wav`: 48 kHz mono 16-bit. Prints how long each 10 ms took.
 use rl_denoise::*;
 use std::time::Instant;
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let f = std::fs::read(&a[2]).unwrap();
     let t = Instant::now();
-    let mut d = Denoiser::new(if a[1] == "strong" { Strength::Strong } else { Strength::Light }, 48_000).unwrap();
+    let mut d = Denoiser::new(*Kind::ALL.iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(&a[1])).expect("no such filter"), 48_000).unwrap();
     let load = t.elapsed();
     let mut x: Vec<f32> = f[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32).collect();
     let (t, mut worst) = (Instant::now(), 0.0f64);
