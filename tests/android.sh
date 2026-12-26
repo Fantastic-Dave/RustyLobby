@@ -24,6 +24,7 @@ fail() { echo "FAILED: $1"; adb logcat -b crash -d | tail -60; adb logcat -d | g
 alive() { local p; p=$(adb shell pidof $app || true); [ -n "$p" ] || fail "not running $1"; echo "ok: running $1"; }
 drawn() {
     adb exec-out screencap -p > /tmp/screen.png
+    mkdir -p /tmp/screens; cp /tmp/screen.png "/tmp/screens/$(date +%s) $1.png"
     python3 -c "
 from PIL import Image
 i = Image.open('/tmp/screen.png').convert('RGB'); c = i.getcolors(1 << 24); n = len(c); top = max(c)[0] / (i.width * i.height)
@@ -86,10 +87,10 @@ px() { python3 -c "print(round($1 * $(adb shell wm density | grep -o '[0-9]*' | 
 bottom=$(adb shell dumpsys window displays | grep -oE 'navigationBars[^,]*frame=\[0,[0-9]+\]' | head -1 | grep -oE '[0-9]+\]$' | tr -d ']'); bottom=${bottom:-$((2400 - $(px 24)))}
 mic() { adb shell appops get $app RECORD_AUDIO | grep -c running || true; }
 adb shell input tap $((1080 - $(px 26))) $((bottom - $(px 28))); sleep 2
-# Buttons as wide as the page: battery saving, then this one. Scrolls until both show.
-for _ in 1 2 3 4 5 6 7 8; do
-    adb exec-out screencap -p > /tmp/screen.png
-    at=$(python3 -c "
+# Of the buttons as wide as the page, it's the last but one.
+for _ in 1 2 3 4 5 6 7 8; do adb shell input swipe 540 1900 540 500 250; sleep 0.5; done; sleep 2
+adb exec-out screencap -p > /tmp/screen.png
+at=$(python3 -c "
 from PIL import Image
 i = Image.open('/tmp/screen.png').convert('RGB'); d = $(px 100) / 100; w, h = i.size; back = i.getpixel((int(6 * d), h // 2)); found, run = [], 0
 for y in range(h):
@@ -98,10 +99,7 @@ for y in range(h):
     else:
         if 34 * d < run < 46 * d: found.append(y - run // 2)
         run = 0
-print(found[1] if len(found) > 1 and found[1] < h * 0.85 else '')")
-    [ -n "$at" ] && break
-    adb shell input swipe 540 1500 540 1100 600; sleep 1.5
-done
+print(found[-2] if len(found) > 1 else '')")
 [ -n "$at" ] || fail "couldn't find the button to compare filters"
 adb shell input tap 540 "$at"; sleep 2; drawn "comparing filters"
 # Its Record button is the only bright patch of colour.

@@ -188,6 +188,7 @@ export component App inherits Window {
     in-out property <int> add-net: 0;
     in property <int> add-step: 0;
     in property <string> add-code;
+    in property <string> add-page;
     in property <string> add-note;
     in property <bool> busy;
 
@@ -483,8 +484,8 @@ export component App inherits Window {
                         if root.add-step == 0: VerticalLayout {
                             spacing: 12px;
                             if root.add-net == 0: VerticalLayout { spacing: 6px;
-                                Btn { text: "Approve on another device"; primary: true; enabled: !root.busy; clicked => { root.act("handoff", host.value, ""); } }
-                                Text { text: "Shows a code to enter in Fluxer, in your browser or on another device. Works with passkeys and single sign-on, and your password never touches this app."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; horizontal-alignment: center; }
+                                Btn { text: "Sign in with your browser"; primary: true; enabled: !root.busy; clicked => { root.act("handoff", host.value, ""); } }
+                                Text { text: "Opens Fluxer in your browser, here or on another device. Works with passkeys and single sign-on, and your password never touches this app."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; horizontal-alignment: center; }
                                 Text { text: "or use your password"; color: Theme.muted; font-size: Theme.small; horizontal-alignment: center; height: 26px; vertical-alignment: bottom; }
                             }
                             em := Field { label: root.add-net == 0 ? "Email or username" : "Email"; accepted => { pw.focus(); } }
@@ -506,9 +507,10 @@ export component App inherits Window {
                         }
                         if root.add-step == 3: VerticalLayout {
                             spacing: 12px;
-                            Text { text: "Enter this code in Fluxer where you're signed in. Not signed in anywhere? Open Fluxer below and sign in the way you always do, passkeys included."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+                            Text { text: "Open Fluxer below and sign in the way you always do, passkeys included. Then check that it shows this code and press Sign in there. This app does the rest."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
                             Rectangle { height: 64px; border-radius: 10px; background: Theme.card; Text { text: root.add-code; color: Theme.text; font-size: 26px; font-weight: 800; letter-spacing: 2px; } }
                             HorizontalLayout { spacing: 8px; Btn { text: "Copy code"; horizontal-stretch: 1; clicked => { root.act("copy", root.add-code, ""); } } Btn { text: "Open Fluxer"; primary: true; horizontal-stretch: 1; clicked => { root.act("open-web", "", ""); } } }
+                            Text { text: "Signed in on another device? Go to " + root.add-page + " there and type the code. It lasts 5 minutes."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; horizontal-alignment: center; }
                             Btn { text: "Start again"; clicked => { root.act("add-reset", "", ""); } }
                         }
                         if root.add-note != "": Text { text: root.add-note; color: Theme.danger; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }

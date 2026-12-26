@@ -110,9 +110,24 @@ pub async fn handoff_start(http: &reqwest::Client, i: &Instance) -> Result<Hando
     Ok(Handoff { code: s(&v["code"]), secret: s(&v["poll_secret"]) })
 }
 
+/// The page where someone signed in to Fluxer approves the code. Its front page has no way there.
+/// The code is filled in when there is one.
+pub fn handoff_page(i: &Instance, code: Option<&str>) -> Result<String> {
+    // The address comes from the server, and goes to the system to open.
+    if !i.web.starts_with("https://") && !i.web.starts_with("http://") { return Err(ApiError::local("This server doesn't say where its website is")) }
+    let page = format!("{}/login?handoff=1", i.web.trim_end_matches('/'));
+    Ok(match code { Some(c) => format!("{page}&code={}", seg(c)), None => page })
+}
+
 pub async fn handoff_poll(http: &reqwest::Client, i: &Instance, h: &Handoff) -> Result<Option<Login>> {
     let rest = Rest::new(http.clone(), &i.api, &[])?;
-    let v = rest.call(Method::POST, &format!("/auth/handoff/{}/status", seg(&h.code)), Some(json!({"poll_secret": h.secret}))).await?;
+    let v = rest.call(Method::POST, &format!("/auth/handoff/{}/status", seg(&h.code)), Some(json!({"poll_secret": h.secret}))).await;
+    let v = match v {
+        Ok(v) => v,
+        // Phones often lose the connection for a moment while the browser is in front.
+        Err(e) if e.status == 0 || e.status == 429 || e.status >= 500 => return Ok(None),
+        Err(e) => return Err(e),
+    };
     match v["status"].as_str() {
         Some("completed") => signed_in(&v).map(Some),
         Some("denied") => Err(ApiError::local("The sign-in was declined on your other device")),
@@ -796,3 +811,16 @@ fn voice_error(code: &str, message: Option<&str>) -> String {
     }.into()
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approval_page() {
+        let i = |web: &str| Instance { api: String::new(), gateway: String::new(), media: String::new(), web: web.into() };
+        assert_eq!(handoff_page(&i("https://web.fluxer.app/"), Some("ABCDEF-123456")).unwrap(), "https://web.fluxer.app/login?handoff=1&code=ABCDEF-123456");
+        assert_eq!(handoff_page(&i("https://a.example"), None).unwrap(), "https://a.example/login?handoff=1");
+        for bad in ["", "javascript:alert(1)", "file:///etc"] { assert!(handoff_page(&i(bad), None).is_err()) }
+    }
+}

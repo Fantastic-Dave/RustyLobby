@@ -329,13 +329,13 @@ impl App {
                 let moved = !old.is_empty();
                 for cfg in list.into_iter().chain(old) { self.add_account(cfg) }
                 if moved { self.save_accounts() }
-                self.ui.set_page(if self.accs.is_empty() { "add" } else { "chat" }.into());
+                self.home();
             }
             Ok(Opened::NeedsPassword) => self.ui.set_page("lock".into()),
             Ok(Opened::Unprotected) => {
                 // Kept for this run only, and wiped from the old readable file.
                 for cfg in std::mem::take(&mut self.store.data.accounts) { self.add_account(cfg) }
-                self.ui.set_page(if self.accs.is_empty() { "add" } else { "chat" }.into());
+                self.home();
                 self.flush()
             }
             Err(vault::Error::WrongPassword) => self.ui.set_lock_note("That's not the password".into()),
@@ -373,6 +373,13 @@ impl App {
     }
 
     // ------------------------------------------------------------ little helpers
+
+    /// The messages, or signing in while there's no account. On a phone that page only shows with the chat side open.
+    fn home(&mut self) {
+        let new = self.accs.is_empty();
+        self.ui.set_page(if new { "add" } else { "chat" }.into());
+        if new { self.ui.set_chat_open(true) }
+    }
 
     pub fn toast(&mut self, m: &str) {
         self.toast_serial += 1;
@@ -1273,7 +1280,7 @@ impl App {
                 self.render_side();
                 self.run(x, "", |cl| async move { cl.decline_call(&c, &me).await })
             },
-            "back" => { self.ui.set_page(if self.accs.is_empty() { "add" } else { "chat" }.into()); if self.channel.is_none() || a == "nav" { self.ui.set_chat_open(false) } self.render() }
+            "back" => { self.home(); if !self.accs.is_empty() && (self.channel.is_none() || a == "nav") { self.ui.set_chat_open(false) } self.render() }
             "back-settings" => self.ui.set_page("settings".into()),
             "add-reset" => { self.login.serial += 1; self.ui.set_add_step(0); self.ui.set_add_note("".into()); self.ui.set_busy(false) }
             "host" => self.host = a.trim().into(),
@@ -1301,16 +1308,20 @@ impl App {
                     let h = rl_core::fluxer::handoff_start(&http, &i).await?;
                     let c = h.code.replace('-', "");
                     let shown = if c.len() == 12 { format!("{}-{}", &c[..6], &c[6..]) } else { h.code.clone() };
-                    post(move |a| if a.login.serial == n { a.ui.set_add_code(shown.into()); a.ui.set_add_step(3) });
-                    loop {
+                    // Shown for typing on another device, so without the part before the name.
+                    let page = rl_core::fluxer::handoff_page(&i, None)?.trim_start_matches("https://").to_string();
+                    post(move |a| if a.login.serial == n { a.ui.set_add_code(shown.into()); a.ui.set_add_page(page.into()); a.ui.set_add_step(3) });
+                    // Codes last five minutes.
+                    for _ in 0..110 {
                         tokio::time::sleep(Duration::from_secs(3)).await;
                         if let Some(l) = rl_core::fluxer::handoff_poll(&http, &i, &h).await? { return Ok(l) }
                     }
+                    Err(rl_core::ApiError::local("The code expired. Start again for a new one."))
                 }, move |a, r| { if r.is_err() && a.login.serial == n { a.ui.set_add_step(0) } a.finish_login(n, net, r) })
             }
             "open-web" => {
-                let (http, host) = (self.http.clone(), self.host.clone());
-                go(async move { rl_core::fluxer::discover(&http, Some(&host)).await }, |a, r| match r { Ok(i) => platform::open_url(&i.web), Err(e) => a.toast(&e.to_string()) })
+                let (http, host, code) = (self.http.clone(), self.host.clone(), self.ui.get_add_code());
+                go(async move { rl_core::fluxer::discover(&http, Some(&host)).await }, move |a, r| match r.and_then(|i| rl_core::fluxer::handoff_page(&i, Some(&code))) { Ok(u) => platform::open_url(&u), Err(e) => a.toast(&e.to_string()) })
             }
             "copy" => { platform::copy(a); self.toast("Copied") }
             "account-edit" => if let Ok(id) = a.parse() {
@@ -1385,7 +1396,7 @@ impl App {
                 else if a == "leave" { platform::background() }
             }
             "unlock" => { self.ui.set_lock_note("".into()); self.unlock(Some(a)); self.settings_ui(); self.render() }
-            "lock-reset" => self.open_form("Forget everything?", "Without the password your saved sign-ins can't be opened. This removes them, and you sign in again.", "Remove them", true, &[], Box::new(|x, _| { x.vault.erase(&platform::Keys); x.ui.set_page("add".into()); x.settings_ui() })),
+            "lock-reset" => self.open_form("Forget everything?", "Without the password your saved sign-ins can't be opened. This removes them, and you sign in again.", "Remove them", true, &[], Box::new(|x, _| { x.vault.erase(&platform::Keys); x.home(); x.settings_ui() })),
             "app-password" => {
                 let set = |x: &mut App, p: Option<String>| {
                     let list: Vec<Account> = x.accs.iter().map(|a| a.cfg.clone()).collect();

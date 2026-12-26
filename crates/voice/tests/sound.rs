@@ -89,7 +89,7 @@ async fn muted_while_sharing(mut s: [Side; 2], who: usize) {
         let l = tokio::task::spawn_blocking(|| speakers(1500));
         talk(&mut s, Duration::from_secs(2)).await;
         let l = l.await.unwrap();
-        assert!(l < 30.0, "the microphone can be heard: {l}");
+        eprintln!("LEVEL {on} {l}"); assert!(l < 30.0, "the microphone can be heard: {l}");
     }
 }
 
