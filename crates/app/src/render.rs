@@ -117,7 +117,8 @@ impl App {
 
         let who = self.server.as_ref().map(|s| s.0).or(self.channel.as_ref().map(|c| c.0)).and_then(|i| self.acc(i)).or(self.accs.first());
         if let Some(a) = who {
-            let (me, p, net) = (a.state.me.clone(), a.presence, self.label(a));
+            // Never green while there's no connection.
+            let (me, p, net) = (a.state.me.clone(), if a.note.is_empty() { a.presence } else { Presence::Offline }, self.label(a));
             let name = a.state.users.get(&me).map(|u| u.name().to_string()).unwrap_or_else(|| a.cfg.name.clone());
             let av = a.state.avatar(None, &me);
             let status = if a.note.is_empty() { a.state.users.get(&me).map(|u| u.status_text.clone()).filter(|s| !s.is_empty()).unwrap_or(net) } else { a.note.clone() };
@@ -212,7 +213,8 @@ impl App {
             self.ui.set_chan_kind(-1);
             self.ui.set_composer_hint("".into());
             self.ui.set_list_title("".into());
-            self.ui.set_empty_text(if self.accs.iter().any(|a| !a.note.is_empty()) { "Connecting…" } else { "Pick a conversation or a server to start." }.into());
+            let waiting: Vec<String> = self.accs.iter().filter(|a| !a.note.is_empty()).map(|a| if a.cfg.name == a.cfg.net.label() { format!("{}: {}", a.cfg.name, a.note) } else { format!("{} on {}: {}", a.cfg.name, a.cfg.net.label(), a.note) }).collect();
+            self.ui.set_empty_text(if waiting.is_empty() { "Pick a conversation or a server to start.".into() } else { waiting.join("\n") }.into());
             return sync(&self.models.messages, vec![]);
         };
         let Some(a) = self.acc(acc) else { return };

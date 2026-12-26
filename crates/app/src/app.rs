@@ -213,7 +213,7 @@ impl App {
                     Ok(c) => return c,
                     Err(e) => {
                         let m = e.to_string();
-                        post(move |a| { if let Some(x) = a.acc_mut(id) { x.note = m } a.render_side() });
+                        post(move |a| { if let Some(x) = a.acc_mut(id) { x.note = format!("Can't connect: {m}") } a.render_side(); if a.channel.is_none() { a.render_chat() } });
                         tokio::time::sleep(Duration::from_secs(wait)).await;
                         wait = (wait * 2).min(60);
                     }
@@ -280,7 +280,9 @@ impl App {
                 Event::MessageEdit(m) => chat |= here.as_ref() == Some(&m.channel),
                 Event::MessagePatch { channel, .. } | Event::MessageGone { channel, .. } | Event::React { channel, .. } | Event::ReactClear { channel, .. } | Event::PollVote { channel, .. } | Event::Typing { channel, .. } => chat |= here.as_ref() == Some(channel),
                 Event::Presence { .. } => people = true,
-                Event::Read { .. } | Event::Voice { .. } | Event::VoicePatch { .. } | Event::Ring { .. } | Event::Connected | Event::Disconnected(_) => {}
+                Event::Read { .. } | Event::Voice { .. } | Event::VoicePatch { .. } | Event::Ring { .. } => {}
+                // The empty screen says how each connection is doing.
+                Event::Connected | Event::Disconnected(_) => chat |= here.is_none(),
                 // Names, roles, emoji and channels can show up inside messages.
                 _ => { chat |= here.is_some(); people = true }
             }
@@ -1166,10 +1168,11 @@ impl App {
             }
             "channel-menu" => { if !a.contains("|user:") { self.channel_menu(a) } }
             "server-menu" => self.server_menu(a),
-            "server-add" => self.pick_account("Which account?", |x, acc| x.open_menu("", vec![
-                ("Join with an invite", false, Box::new(move |x| x.open_form("Join a server", "", "Join", false, &[("Invite link or code", "")], Box::new(move |x, f| x.run(acc, "Joined", |c| async move { c.join(&f[0]).await }))))),
-                ("Create a server", false, Box::new(move |x| x.open_form("Create a server", "", "Create", false, &[("Name", "")], Box::new(move |x, f| x.run(acc, "Server created", |c| async move { c.create_server(f[0].trim()).await }))))),
-            ])),
+            "server-add" => self.open_menu("", vec![
+                ("Join a server with an invite", false, Box::new(|_| later(|x| x.pick_account("Join on which account?", |x, acc| x.open_form("Join a server", "", "Join", false, &[("Invite link or code", "")], Box::new(move |x, f| x.run(acc, "Joined", |c| async move { c.join(&f[0]).await }))))))),
+                ("Create a server", false, Box::new(|_| later(|x| x.pick_account("Create it on which account?", |x, acc| x.open_form("Create a server", "", "Create", false, &[("Name", "")], Box::new(move |x, f| x.run(acc, "Server created", |c| async move { c.create_server(f[0].trim()).await }))))))),
+                ("Sign in to another account", false, Box::new(|x| { x.act("add-reset", "", ""); x.ui.set_page("add".into()); x.ui.set_chat_open(true) })),
+            ]),
             "friends" => { self.ui.set_page("friends".into()); self.ui.set_chat_open(true); self.render_people() }
             "friend-add" => { let t = a.trim().to_string(); if !t.is_empty() { self.pick_account("Add them on which account?", move |x, acc| { let t = t.clone(); x.run(acc, "Friend request sent", |c| async move { c.add_friend(&t).await }) }) } }
             "friend-yes" => if let Some((x, u)) = self.split(a) { self.run(x, "You're now friends", |c| async move { c.accept_friend(&u).await }) },

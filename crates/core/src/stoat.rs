@@ -616,17 +616,17 @@ impl Stoat {
 }
 
 async fn socket(url: String, token: String, p: Parse, mut cmds: UnboundedReceiver<Value>, events: UnboundedSender<Event>) {
-    let url = format!("{url}{}version=1&format=json&{READY}", if url.contains('?') { '&' } else { '?' });
     let mut m = Mirror { p, me: String::new(), users: HashMap::new(), servers: HashMap::new(), channels: HashMap::new(), members: HashMap::new(), emojis: HashMap::new() };
     let mut wait = 1u64;
     loop {
         let mut got_ready = false;
+        let mut why = String::from("Reconnecting to Stoat…");
         match session(&url, &token, &mut m, &mut cmds, &events, &mut got_ready).await {
             Ok(true) => return,
             Ok(false) => log::info!("stoat socket closed, reconnecting"),
-            Err(e) => log::warn!("stoat socket: {e}"),
+            Err(e) => { log::warn!("stoat socket: {e}"); why = format!("Can't connect: {e}") }
         }
-        if events.send(Event::Disconnected("Reconnecting to Stoat…".into())).is_err() { return }
+        if events.send(Event::Disconnected(why)).is_err() { return }
         wait = if got_ready { 1 } else { (wait * 2).min(60) };
         tokio::time::sleep(Duration::from_millis(wait * 1000 + now_ms() as u64 % 700)).await;
     }
@@ -634,7 +634,7 @@ async fn socket(url: String, token: String, p: Parse, mut cmds: UnboundedReceive
 
 /// `true` when the account is finished with, `false` to reconnect.
 async fn session(url: &str, token: &str, m: &mut Mirror, cmds: &mut UnboundedReceiver<Value>, events: &UnboundedSender<Event>, got_ready: &mut bool) -> std::result::Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    let (sock, _) = tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::connect_async(url)).await??;
+    let sock = crate::rest::socket(url, &format!("version=1&format=json&{READY}")).await?;
     let (mut tx, mut rx) = sock.split();
     // In a message, not the address, so the token stays out of server logs.
     tx.send(Ws::text(json!({"type": "Authenticate", "token": token}).to_string())).await?;

@@ -688,18 +688,18 @@ enum Ended {
 }
 
 async fn gateway(url: String, token: String, parse: Parse, mut cmds: UnboundedReceiver<Value>, events: UnboundedSender<Event>, voice: Arc<Mutex<Option<(Option<Id>, Id, Option<String>)>>>) {
-    let url = format!("{url}{}v=1&encoding=json", if url.contains('?') { '&' } else { '?' });
     let mut resume: Option<Resume> = None;
     let mut me = String::new();
     let mut wait = 1u64;
     loop {
         let before = resume.as_ref().map(|r| r.seq);
+        let mut why = String::from("Reconnecting to Fluxer…");
         match session(&url, &token, &parse, &mut cmds, &events, &voice, &mut resume, &mut me).await {
             Ok(Ended::Stop) => return,
             Ok(Ended::Retry) => log::info!("fluxer gateway closed, reconnecting"),
-            Err(e) => log::warn!("fluxer gateway: {e}"),
+            Err(e) => { log::warn!("fluxer gateway: {e}"); why = format!("Can't connect: {e}") }
         }
-        if events.send(Event::Disconnected("Reconnecting to Fluxer…".into())).is_err() {
+        if events.send(Event::Disconnected(why)).is_err() {
             return;
         }
         // Only a connection that did something resets the back-off.
@@ -710,7 +710,7 @@ async fn gateway(url: String, token: String, parse: Parse, mut cmds: UnboundedRe
 
 #[allow(clippy::too_many_arguments)]
 async fn session(url: &str, token: &str, parse: &Parse, cmds: &mut UnboundedReceiver<Value>, events: &UnboundedSender<Event>, voice: &Mutex<Option<(Option<Id>, Id, Option<String>)>>, resume: &mut Option<Resume>, me: &mut String) -> std::result::Result<Ended, Box<dyn std::error::Error + Send + Sync>> {
-    let (sock, _) = tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::connect_async(url)).await??;
+    let sock = crate::rest::socket(url, "v=1&encoding=json").await?;
     let (mut tx, mut rx) = sock.split();
     let mut beat = tokio::time::interval(Duration::from_secs(3600));
     let mut acked = true;

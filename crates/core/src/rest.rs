@@ -4,6 +4,8 @@ use reqwest::{header::HeaderMap, Method, RequestBuilder, Response};
 use serde_json::Value;
 use std::{fmt, time::Duration};
 
+const AGENT: &str = concat!("RustyLobby/", env!("CARGO_PKG_VERSION"));
+
 #[derive(Clone, Debug)]
 pub struct ApiError {
     pub status: u16,
@@ -37,6 +39,29 @@ impl From<reqwest::Error> for ApiError {
         let e = e.without_url();
         ApiError::local(if e.is_timeout() { "The server took too long to answer".into() } else if e.is_connect() { "Can't reach the server".into() } else { e.to_string() })
     }
+}
+
+pub type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Opens a live connection. `base` is what the server published, which usually has no path. That needs
+/// at least a `/`, or the request is malformed and every real server turns it down.
+pub async fn socket(base: &str, query: &str) -> std::result::Result<Socket, Box<dyn std::error::Error + Send + Sync>> {
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue, Error};
+    let mut r = socket_url(base, query)?.as_str().into_client_request()?;
+    r.headers_mut().insert("User-Agent", HeaderValue::from_static(AGENT));
+    match tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::connect_async(r)).await {
+        Ok(Ok((s, _))) => Ok(s),
+        Ok(Err(Error::Http(r))) => Err(format!("the server refused the connection ({})", r.status().as_u16()).into()),
+        Ok(Err(e)) => Err(e.into()),
+        Err(_) => Err("the server took too long to answer".into()),
+    }
+}
+
+fn socket_url(base: &str, query: &str) -> std::result::Result<url::Url, url::ParseError> {
+    let mut u = url::Url::parse(base)?;
+    let q = match u.query() { Some(old) if !old.is_empty() => format!("{old}&{query}"), _ => query.into() };
+    u.set_query(Some(&q));
+    Ok(u)
 }
 
 /// `MISSING_PERMISSIONS` or `MissingPermission` to "Missing permission(s)".
@@ -85,7 +110,7 @@ fn build(redirect: reqwest::redirect::Policy) -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(redirect)
         .referer(false)
-        .user_agent(concat!("RustyLobby/", env!("CARGO_PKG_VERSION")))
+        .user_agent(AGENT)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(120))
         .build()
@@ -187,6 +212,11 @@ pub fn seg(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_addresses_always_have_a_path() {
+        for (base, want) in [("wss://events.stoat.chat", "wss://events.stoat.chat/?v=1"), ("wss://a.b/ws", "wss://a.b/ws?v=1"), ("wss://a.b?x=2", "wss://a.b/?x=2&v=1")] { assert_eq!(socket_url(base, "v=1").unwrap().as_str(), want) }
+    }
     /// A server that sends people elsewhere must not take the token along.
     #[tokio::test]
     async fn redirects_never_carry_the_token() {
@@ -211,5 +241,22 @@ mod tests {
     fn segments_cannot_escape_their_path() {
         assert_eq!(seg("../a?b#c"), "..%2Fa%3Fb%23c");
         assert_eq!(seg("👍"), "%F0%9F%91%8D");
+    }
+
+    /// The real services, without signing in. Says nothing but hello, and needs the internet.
+    #[tokio::test]
+    #[ignore]
+    async fn real_servers_answer() {
+        use futures_util::StreamExt;
+        let http = http_client();
+        let f = crate::fluxer::discover(&http, None).await.expect("Fluxer's address");
+        println!("{f:?}");
+        let mut s = socket(&f.gateway, "v=1&encoding=json").await.expect("Fluxer's live connection");
+        let hello = tokio::time::timeout(Duration::from_secs(15), s.next()).await.expect("in time").expect("a message").expect("readable").into_text().unwrap();
+        println!("{hello}");
+        assert_eq!(serde_json::from_str::<Value>(&hello).unwrap()["op"], 10);
+        let t = crate::stoat::discover(&http, None).await.expect("Stoat's address");
+        println!("{t:?}");
+        socket(&t.ws, "version=1&format=json").await.expect("Stoat's live connection");
     }
 }

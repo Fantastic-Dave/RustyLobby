@@ -146,7 +146,7 @@ async def fapi(req):
     if p == "/users/@me": return web.json_response(FU["101"])
     return web.Response(status=204)
 q_msg = {**q, "pinned": True}
-def wk(_): return web.json_response({"api_code_version":1,"endpoints":{"api":"http://127.0.0.1:9100","api_client":"http://127.0.0.1:9100","api_public":"http://127.0.0.1:9100","gateway":"ws://127.0.0.1:9100/gw","media":"http://127.0.0.1:9100","webapp":"http://127.0.0.1:9100"},"captcha":{"provider":"altcha"}})
+def wk(_): return web.json_response({"api_code_version":1,"endpoints":{"api":"http://127.0.0.1:9100","api_client":"http://127.0.0.1:9100","api_public":"http://127.0.0.1:9100","gateway":"ws://127.0.0.1:9100","media":"http://127.0.0.1:9100","webapp":"http://127.0.0.1:9100"},"captcha":{"provider":"altcha"}})
 async def pic(req): return picture(req.match_info["s"], int(req.match_info.get("w", 160)), int(req.match_info.get("h", 160)))
 async def media(req): return picture(req.path)
 async def log(_): return web.json_response(LOG)
@@ -191,8 +191,10 @@ async def sgw(req):
         elif v["type"] == "Ping": await w.send_json({"type":"Pong","data":v["data"]})
     sws.discard(w); return w
 async def sapi(req):
+    # Like the real ones, both live addresses have no path.
+    if req.headers.get("Upgrade", "").lower() == "websocket": return await sgw(req)
     p = req.path; m = req.method; s = p.strip("/").split("/")
-    if p == "/": return web.json_response({"stoat":"0.9","ws":"ws://127.0.0.1:9200/ws","app":"http://127.0.0.1:9200","features":{"autumn":{"enabled":True,"url":"http://127.0.0.1:9200/files"},"january":{"enabled":True,"url":"http://127.0.0.1:9200/jan"},"livekit":{"enabled":True,"nodes":[{"name":"bad"},{"name":"local"}]}}})
+    if p == "/": return web.json_response({"stoat":"0.9","ws":"ws://127.0.0.1:9200","app":"http://127.0.0.1:9200","features":{"autumn":{"enabled":True,"url":"http://127.0.0.1:9200/files"},"january":{"enabled":True,"url":"http://127.0.0.1:9200/jan"},"livekit":{"enabled":True,"nodes":[{"name":"bad"},{"name":"local"}]}}})
     if m == "GET" and s[0] == "files": return picture(p)
     if p == "/auth/session/login":
         b = await req.json()
@@ -215,8 +217,8 @@ async def sapi(req):
     return web.Response(status=204)
 async def main():
     f = web.Application(client_max_size=2**26)
-    f.add_routes([web.get("/.well-known/fluxer", wk), web.get("/gw", fgw), web.get("/pic/{s}/{w}/{h}", pic), web.get("/log", log), web.post("/say", ftalk), web.route("*", "/v1/{t:.*}", fapi), web.get("/{t:.*}", media)])
-    s = web.Application(client_max_size=2**26); s.add_routes([web.get("/ws", sgw), web.route("*", "/{t:.*}", sapi)])
+    f.add_routes([web.get("/.well-known/fluxer", wk), web.get("/", fgw), web.get("/pic/{s}/{w}/{h}", pic), web.get("/log", log), web.post("/say", ftalk), web.route("*", "/v1/{t:.*}", fapi), web.get("/{t:.*}", media)])
+    s = web.Application(client_max_size=2**26); s.add_routes([web.route("*", "/{t:.*}", sapi)])
     for a, p in ((f, 9100), (s, 9200)): r = web.AppRunner(a); await r.setup(); await web.TCPSite(r, "127.0.0.1", p).start()
     print("ready", flush=True); await asyncio.Event().wait()
 asyncio.run(main())
