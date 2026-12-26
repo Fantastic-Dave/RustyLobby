@@ -100,15 +100,16 @@ curl -s localhost:9100/log | grep -q '"p2p": true' || fail "didn't join the dire
 gap=$(python3 -c "w=1080*160/$(adb shell wm density | grep -o '[0-9]*' | tail -1); b=min(52,(w-28-48)/7); print(round((b+min(12,max(4,(w-28-7*b)/6)))/2*10)/10)")
 adb shell input tap $((540 - $(px "$gap"))) $((nav - $(px 40))); sleep 8
 alive "with the camera on"; drawn "camera"
-adb shell dumpsys media.camera | grep -E "Client package|Package|Device [0-9]+ is open" | head -5
-adb shell dumpsys media.camera | grep -q "app.rustylobby" || fail "the camera isn't in use"
+camera_on() { adb shell dumpsys media.camera | grep -E "^\(?Camera ID: .*app.rustylobby" || true; }
+[ -n "$(camera_on)" ] || fail "the camera isn't in use"
 cp /tmp/screen.png /tmp/a.png; sleep 1; drawn "camera a moment later"
 python3 -c "
 from PIL import Image, ImageChops
 d = ImageChops.difference(Image.open('/tmp/a.png').convert('RGB'), Image.open('/tmp/screen.png').convert('RGB')).getbbox()
 print('ok: the picture moves' if d else 'the picture stands still'); assert d" || fail "the camera picture doesn't move"
 adb shell input keyevent HOME; sleep 4
-adb shell dumpsys media.camera | grep -E "Device [0-9]+ is open|Client package: app.rustylobby" && fail "the camera stayed on after leaving the app" || echo "ok: camera off once the app isn't on screen"
+[ -z "$(camera_on)" ] || fail "the camera stayed on after leaving the app"
+echo "ok: camera off once the app isn't on screen"
 
 # ---- messages after the window is gone
 note() { adb shell dumpsys notification --noredact | grep -c "$1" || true; }

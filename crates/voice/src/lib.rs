@@ -214,10 +214,11 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
     let mut readers: HashMap<TrackSid, tokio::task::JoinHandle<()>> = HashMap::new();
     let mut speaking: Vec<String> = vec![];
 
+    let asked = Mutex::new(HashSet::new());
     let consider = |user: &str, p: &RemoteTrackPublication, tx: &UnboundedSender<Event>| {
         if let Some(f) = feed_of(p.source()) { let _ = tx.send(Event::FeedOn(user.into(), f)); }
         let want = st.lock().unwrap().wants(user, p);
-        p.set_subscribed(want);
+        ask(&asked, p, want);
     };
     for p in room.remote_participants().values() {
         for t in p.track_publications().values() { consider(user_of(p.identity().as_str()), t, &tx) }
@@ -235,7 +236,7 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
                 Some(Cmd::Watch(u, f, on)) => {
                     { let mut s = st.lock().unwrap(); let k = (u.clone(), f); if on { s.watching.insert(k) } else { s.watching.remove(&k) }; }
                     for p in room.remote_participants().values().filter(|p| user_of(p.identity().as_str()) == u) {
-                        for t in p.track_publications().values() { t.set_subscribed(st.lock().unwrap().wants(&u, t)) }
+                        for t in p.track_publications().values() { let want = st.lock().unwrap().wants(&u, t); ask(&asked, t, want) }
                     }
                 }
                 Some(Cmd::Video(on)) => {
@@ -251,7 +252,7 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
             e = events.recv() => match e {
                 None => break Err("The voice connection closed".into()),
                 Some(RoomEvent::TrackPublished { publication, participant }) => consider(user_of(participant.identity().as_str()), &publication, &tx),
-                Some(RoomEvent::TrackUnpublished { publication, participant }) => gone(user_of(participant.identity().as_str()), publication.source(), &tx, &st),
+                Some(RoomEvent::TrackUnpublished { publication, participant }) => { asked.lock().unwrap().remove(&publication.sid()); gone(user_of(participant.identity().as_str()), publication.source(), &tx, &st) }
                 Some(RoomEvent::ParticipantDisconnected(p)) => {
                     let u = user_of(p.identity().as_str()).to_string();
                     for f in [TrackSource::Camera, TrackSource::Screenshare] { gone(&u, f, &tx, &st) }
@@ -291,6 +292,14 @@ async fn run(url: String, token: String, key: Option<String>, opts: Options, mut
     let _ = room.close().await;
     drop(audio);
     result
+}
+
+/// Asks for a track, or stops it, only when that changes something. Requests are sent side by side, so a
+/// needless "no" can overtake the "yes" after it, and the picture never comes.
+fn ask(asked: &Mutex<HashSet<TrackSid>>, p: &RemoteTrackPublication, want: bool) {
+    let mut a = asked.lock().unwrap();
+    let changed = if want { a.insert(p.sid()) } else { a.remove(&p.sid()) };
+    if changed { p.set_subscribed(want) }
 }
 
 fn gone(user: &str, source: TrackSource, tx: &UnboundedSender<Event>, st: &Mutex<Shared>) {
