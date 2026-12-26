@@ -184,7 +184,7 @@ impl Parse {
 
     fn voice(&self, channel: &str, v: &Value) -> VoiceState {
         let b = |k: &str, d: bool| v[k].as_bool().unwrap_or(d);
-        VoiceState { user: s(&v["id"]), channel: channel.into(), connection: None, mute: !b("is_publishing", false), deaf: !b("is_receiving", true), video: b("camera", false), stream: b("screensharing", false) }
+        VoiceState { user: s(&v["id"]), channel: channel.into(), connection: None, mute: !b("is_publishing", false), deaf: !b("is_receiving", true), video: b("camera", false), stream: b("screensharing", false), ..Default::default() }
     }
 
     fn embed(&self, v: &Value) -> Option<Embed> {
@@ -511,7 +511,7 @@ impl Mirror {
                 let ringing = v["ended"] != true && v["initiator_id"] != self.me;
                 vec![Event::Ring { channel: s(&v["channel_id"]), from: s(&v["initiator_id"]), ringing }]
             }
-            "UserMoveVoiceChannel" => vec![Event::VoiceGrant(VoiceGrant { channel: s(&v["to"]), url: s(&v["node"]), token: s(&v["token"]), connection: None, e2ee_key: None })],
+            "UserMoveVoiceChannel" => vec![Event::VoiceGrant(VoiceGrant { channel: s(&v["to"]), url: s(&v["node"]), token: s(&v["token"]), connection: None, e2ee_key: None, direct: None })],
             _ => vec![],
         }
     }
@@ -606,7 +606,7 @@ impl Stoat {
             let mut body = json!({"node": node, "force_disconnect": true});
             if !ring.is_empty() { body["recipients"] = json!(ring) }
             match self.rest.call(Method::POST, &format!("/channels/{}/join_call", seg(channel)), Some(body)).await {
-                Ok(v) => return Ok(VoiceGrant { channel: channel.into(), url: s(&v["url"]), token: s(&v["token"]), connection: None, e2ee_key: None }),
+                Ok(v) => return Ok(VoiceGrant { channel: channel.into(), url: s(&v["url"]), token: s(&v["token"]), connection: None, e2ee_key: None, direct: None }),
                 Err(e) if e.code == "UnknownNode" || e.status >= 500 => last = e,
                 Err(e) => return Err(e),
             }

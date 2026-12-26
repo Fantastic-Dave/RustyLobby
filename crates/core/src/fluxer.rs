@@ -213,7 +213,8 @@ impl Parse {
 
     fn voice(&self, v: &Value) -> VoiceState {
         let b = |k: &str| v[k].as_bool().unwrap_or(false);
-        VoiceState { user: s(&v["user_id"]), channel: s(&v["channel_id"]), connection: os(&v["connection_id"]), mute: b("self_mute") || b("mute") || b("suppress"), deaf: b("self_deaf") || b("deaf"), video: b("self_video"), stream: b("self_stream") }
+        VoiceState { user: s(&v["user_id"]), channel: s(&v["channel_id"]), connection: os(&v["connection_id"]), mute: b("self_mute") || b("mute") || b("suppress"), deaf: b("self_deaf") || b("deaf"), video: b("self_video"), stream: b("self_stream"), p2p: b("p2p"),
+            stage: match (b("suppress"), v["request_to_speak_timestamp"].is_string()) { (false, false) => StageRole::Speaker, (true, false) => StageRole::Audience, (true, true) => StageRole::HandUp, (false, true) => StageRole::Invited } }
     }
 
     /// A guild from Ready, Guild Create or Guild Sync, as the events that rebuild it.
@@ -474,9 +475,12 @@ impl Parse {
             "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => vec![Event::PollVote { channel: chan(), id: mid(), user: s(&v["user_id"]), answer: v["answer_id"].as_i64().unwrap_or(0), add: t.ends_with("ADD") }],
             "TYPING_START" => vec![Event::Typing { channel: chan(), user: s(&v["user_id"]), on: true }],
             "VOICE_STATE_UPDATE" => vec![Event::Voice { state: self.voice(v), joined: v["channel_id"].is_string() }],
+            "VOICE_SIGNAL" => vec![Event::VoiceSignal { from: s(&v["from"]), user: s(&v["user_id"]), data: v["data"].clone() }],
+            "VOICE_SERVER_UPDATE" if v["p2p"] == true => vec![Event::VoiceGrant(VoiceGrant { channel: chan(), url: String::new(), token: String::new(), connection: os(&v["connection_id"]), e2ee_key: None,
+                direct: Some(arr(&v["ice_servers"]).iter().flat_map(|i| arr(&i["urls"])).map(s).filter(|u| u.starts_with("stun:")).collect()) })],
             "VOICE_SERVER_UPDATE" => match (os(&v["token"]), os(&v["endpoint"])) {
-                (Some(token), Some(url)) => vec![Event::VoiceGrant(VoiceGrant { channel: chan(), url, token, connection: os(&v["connection_id"]), e2ee_key: os(&v["e2ee_key"]) })],
-                _ => vec![Event::VoiceRefused("This channel only allows peer-to-peer voice, which this app doesn't support".into())],
+                (Some(token), Some(url)) => vec![Event::VoiceGrant(VoiceGrant { channel: chan(), url, token, connection: os(&v["connection_id"]), e2ee_key: os(&v["e2ee_key"]), direct: None })],
+                _ => vec![Event::VoiceRefused("Fluxer's answer for this call couldn't be read".into())],
             },
             "CALL_CREATE" | "CALL_UPDATE" => {
                 let mut out: Vec<Event> = arr(&v["voice_states"]).iter().map(|x| Event::Voice { state: self.voice(x), joined: true }).collect();
@@ -602,11 +606,30 @@ impl Fluxer {
         self.op(4, d);
     }
 
-    /// The grant arrives as [`Event::VoiceGrant`].
-    pub fn voice_join(&self, server: Option<&str>, channel: &str, mute: bool, deaf: bool) {
+    /// The grant arrives as [`Event::VoiceGrant`]. `direct` agrees to connect straight to the others, if the channel does that.
+    pub fn voice_join(&self, server: Option<&str>, channel: &str, mute: bool, deaf: bool, direct: bool) {
         self.voice_leave();
         *self.voice.lock().unwrap() = Some((server.map(String::from), channel.into(), None));
-        self.voice_op(server, Some(channel), None, mute, deaf, false, false);
+        let mut d = json!({"guild_id": server, "channel_id": channel, "self_mute": mute, "self_deaf": deaf, "self_video": false, "self_stream": false, "is_mobile": cfg!(target_os = "android")});
+        if direct { d["p2p"] = json!(true) }
+        self.op(4, d);
+    }
+
+    /// Passes a message to one other connection in a direct call.
+    pub fn voice_signal(&self, to: &str, data: Value) {
+        if let Some((g, c, _)) = &*self.voice.lock().unwrap() { self.op(13, json!({"guild_id": g, "channel_id": c, "to": to, "data": data})) }
+    }
+
+    /// Moves someone, or us when `user` is `None`, between speaking and listening on a stage.
+    pub async fn stage(&self, server: &str, channel: &str, user: Option<&str>, change: StageChange) -> Result<()> {
+        let mut b = json!({"channel_id": channel});
+        match change {
+            StageChange::RaiseHand => b["request_to_speak_timestamp"] = json!(crate::iso_now()),
+            StageChange::LowerHand | StageChange::Accept => b["request_to_speak_timestamp"] = Value::Null,
+            StageChange::Listen => b["suppress"] = json!(true),
+            StageChange::Speak => b["suppress"] = json!(false),
+        }
+        self.rest.call(Method::PATCH, &format!("/guilds/{}/voice-states/{}", seg(server), user.map_or("@me".into(), seg)), Some(b)).await.map(drop)
     }
 
     pub fn voice_update(&self, mute: bool, deaf: bool, video: bool, stream: bool) {
@@ -631,6 +654,17 @@ pub(crate) fn part(f: FilePart) -> Result<reqwest::multipart::Part> {
 struct Resume {
     session: String,
     seq: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageChange {
+    RaiseHand,
+    LowerHand,
+    Accept,
+    /// Move to the audience. Also turns an invite down.
+    Listen,
+    /// For someone else, this invites them.
+    Speak,
 }
 
 enum Ended {
@@ -718,6 +752,7 @@ async fn session(url: &str, token: &str, parse: &Parse, cmds: &mut UnboundedRece
                         if ready { return Ok(Ended::Retry) }
                         tx.send(Ws::text(identify().to_string())).await?;
                     }
+                    Some(12) if d["code"] == "VOICE_P2P_CONSENT_REQUIRED" => { let _ = events.send(Event::VoiceDirectOnly); }
                     Some(12) => { let _ = events.send(Event::VoiceRefused(voice_error(d["code"].as_str().unwrap_or_default(), d["message"].as_str()))); }
                     Some(0) => {
                         let t = v["t"].as_str().unwrap_or_default();
@@ -756,7 +791,7 @@ fn voice_error(code: &str, message: Option<&str>) -> String {
         "VOICE_CHANNEL_FULL" | "STAGE_FULL" => "This voice channel is full",
         "VOICE_CONNECTION_LIMIT_REACHED" => "You're already in this channel on too many devices",
         "VOICE_MEMBER_TIMED_OUT" => "You're timed out in this server",
-        "VOICE_P2P_CONSENT_REQUIRED" => "This channel uses peer-to-peer voice, which this app doesn't support",
+        "VOICE_P2P_UNAVAILABLE" => "Fluxer can't set up a direct call for you in this channel right now",
         _ => return message.filter(|m| !m.is_empty()).map_or_else(|| format!("Couldn't join voice ({code})"), String::from),
     }.into()
 }

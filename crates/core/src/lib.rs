@@ -20,6 +20,9 @@ use rest::seg;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedSender;
 
+/// The time now, as both networks write it.
+pub(crate) fn iso_now() -> String { chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true) }
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Login {
     Done { token: String },
@@ -285,10 +288,10 @@ impl Client {
     }
 
     /// Fluxer sends the grant as an event, Stoat returns it. `ring` is who to call in a private channel.
-    pub async fn voice_join(&self, server: Option<&str>, channel: &str, ring: &[Id], mute: bool, deaf: bool) -> Result<Option<VoiceGrant>> {
+    pub async fn voice_join(&self, server: Option<&str>, channel: &str, ring: &[Id], mute: bool, deaf: bool, direct: bool) -> Result<Option<VoiceGrant>> {
         match self {
             F(c) => {
-                c.voice_join(server, channel, mute, deaf);
+                c.voice_join(server, channel, mute, deaf, direct);
                 if server.is_none() && !ring.is_empty() {
                     self.go(Method::POST, format!("/channels/{}/call/ring", seg(channel)), Some(json!({"recipients": ring}))).await?;
                 }
@@ -300,6 +303,13 @@ impl Client {
     /// Stoat reads mute and sharing from the media server, so only Fluxer is told.
     pub fn voice_update(&self, mute: bool, deaf: bool, video: bool, stream: bool) {
         if let F(c) = self { c.voice_update(mute, deaf, video, stream) }
+    }
+    pub fn voice_signal(&self, to: &str, data: serde_json::Value) {
+        if let F(c) = self { c.voice_signal(to, data) }
+    }
+    /// Only Fluxer has stages.
+    pub async fn stage(&self, server: &str, channel: &str, user: Option<&str>, change: fluxer::StageChange) -> Result<()> {
+        match self { F(c) => c.stage(server, channel, user, change).await, S(_) => Ok(()) }
     }
     pub fn voice_leave(&self) {
         if let F(c) = self { c.voice_leave() }

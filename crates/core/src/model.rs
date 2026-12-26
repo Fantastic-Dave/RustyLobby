@@ -248,6 +248,18 @@ pub struct VoiceState {
     pub deaf: bool,
     pub video: bool,
     pub stream: bool,
+    pub p2p: bool,
+    pub stage: StageRole,
+}
+
+/// Where someone is in a stage channel. Everyone else counts as a speaker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StageRole {
+    #[default]
+    Speaker,
+    Audience,
+    HandUp,
+    Invited,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -264,6 +276,8 @@ pub struct VoiceGrant {
     pub token: String,
     pub connection: Option<String>,
     pub e2ee_key: Option<String>,
+    /// Set when people connect straight to each other: the servers that tell them their own address.
+    pub direct: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -300,6 +314,10 @@ pub enum Event {
     VoicePatch { user: Id, channel: Id, mute: Option<bool>, deaf: Option<bool>, video: Option<bool>, stream: Option<bool> },
     VoiceGrant(VoiceGrant),
     VoiceRefused(String),
+    /// Joining would show our network address to the others in the call.
+    VoiceDirectOnly,
+    /// From another connection in a direct call.
+    VoiceSignal { from: String, user: Id, data: serde_json::Value },
     Ring { channel: Id, from: Id, ringing: bool },
 }
 
@@ -560,7 +578,7 @@ impl State {
                     self.ringing.remove(&channel);
                 }
             }
-            Event::VoiceGrant(_) | Event::VoiceRefused(_) => {}
+            Event::VoiceGrant(_) | Event::VoiceRefused(_) | Event::VoiceDirectOnly | Event::VoiceSignal { .. } => {}
         }
     }
 

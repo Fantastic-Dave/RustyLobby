@@ -1,15 +1,15 @@
 //! Sending a screen. Desktop frames come from WebRTC's capturer; Android pushes them in from
 //! MediaProjection through [`android`].
 
-use crate::Options;
+use crate::{media::{Out, Sent}, Options};
 use livekit::{
     options::{AudioEncoding, TrackPublishOptions, VideoCodec},
-    prelude::*,
+    prelude::TrackSource,
     webrtc::{
-        audio_source::{native::NativeAudioSource, AudioSourceOptions},
+        audio_source::{native::NativeAudioSource, AudioSourceOptions, RtcAudioSource},
         native::yuv_helper,
         video_frame::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation},
-        video_source::{native::NativeVideoSource, RtcVideoSource, VideoResolution},
+        video_source::{native::NativeVideoSource, VideoResolution},
     },
 };
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
@@ -34,8 +34,8 @@ pub struct Source {
 
 pub(crate) struct Sharing {
     stop: Arc<AtomicBool>,
-    video: TrackSid,
-    audio: Option<TrackSid>,
+    video: Sent,
+    audio: Option<Sent>,
     done: watch::Receiver<bool>,
 }
 
@@ -74,11 +74,10 @@ impl VideoSink {
 }
 
 impl Sharing {
-    pub async fn start(me: &LocalParticipant, what: Source, o: &Options) -> Result<Self, String> {
+    pub async fn start(out: &Out, what: Source, o: &Options) -> Result<Self, String> {
         let source = NativeVideoSource::new(VideoResolution { width: o.share_height * 16 / 9, height: o.share_height }, true);
-        let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
         let po = TrackPublishOptions { source: TrackSource::Screenshare, video_codec: VideoCodec::VP8, video_encoding: Some(crate::share_encoding(o.share_height, o.share_fps)), simulcast: false, ..Default::default() };
-        let video = me.publish_track(LocalTrack::Video(track), po).await.map_err(|e| format!("Couldn't share the screen: {e}"))?.sid();
+        let video = out.video(source.clone(), po).await.map_err(|e| format!("Couldn't share the screen: {e}"))?;
         let stop = Arc::new(AtomicBool::new(false));
         let (end, done) = watch::channel(false);
         let sink = VideoSink { source, max_height: o.share_height };
@@ -86,10 +85,9 @@ impl Sharing {
         let mut audio = None;
         if o.share_audio && HAS_AUDIO && (o.devices || what.kind != SourceKind::Pattern) {
             let src = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 2, 200);
-            let t = LocalAudioTrack::create_audio_track("screen-audio", RtcAudioSource::Native(src.clone()));
             let po = TrackPublishOptions { source: TrackSource::ScreenshareAudio, audio_encoding: Some(AudioEncoding { max_bitrate: 128_000 }), dtx: false, red: false, ..Default::default() };
-            match me.publish_track(LocalTrack::Audio(t), po).await {
-                Ok(p) => { audio = Some(p.sid()); capture_audio(src, stop.clone()) }
+            match out.audio(RtcAudioSource::Native(src.clone()), false, po).await {
+                Ok((s, _)) => { audio = Some(s); capture_audio(src, stop.clone()) }
                 // A silent share beats none.
                 Err(e) => log::warn!("screen audio: {e}"),
             }
@@ -98,12 +96,12 @@ impl Sharing {
         Ok(Sharing { stop, video, audio, done })
     }
 
-    pub async fn stop(self, me: &LocalParticipant) {
+    pub async fn stop(self, out: &Out) {
         self.stop.store(true, Ordering::Relaxed);
         #[cfg(target_os = "android")]
         android::clear();
-        let _ = me.unpublish_track(&self.video).await;
-        if let Some(a) = self.audio { let _ = me.unpublish_track(&a).await; }
+        out.drop(self.video).await;
+        if let Some(a) = self.audio { out.drop(a).await }
     }
 }
 

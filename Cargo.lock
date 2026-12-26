@@ -5863,6 +5863,7 @@ dependencies = [
  "log",
  "pulseaudio",
  "rl-denoise",
+ "serde_json",
  "tokio",
  "wasapi",
  "webrtc-sys",

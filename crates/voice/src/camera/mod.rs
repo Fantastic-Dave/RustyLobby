@@ -1,13 +1,13 @@
 //! Sending your own camera.
 
-use crate::{share::shrink, turn, Event, Feed, Frame};
+use crate::{media::{Out, Sent}, share::shrink, turn, Event, Feed, Frame};
 use livekit::{
     options::{TrackPublishOptions, VideoCodec, VideoEncoding},
-    prelude::*,
+    prelude::TrackSource,
     webrtc::{
         native::yuv_helper,
         video_frame::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation},
-        video_source::{native::NativeVideoSource, RtcVideoSource, VideoResolution},
+        video_source::{native::NativeVideoSource, VideoResolution},
     },
 };
 use std::{sync::{atomic::{AtomicBool, Ordering}, Arc}, time::{Duration, Instant}};
@@ -32,7 +32,7 @@ pub fn cameras() -> Vec<Camera> { system::cameras() }
 
 pub(crate) struct Filming {
     stop: Arc<AtomicBool>,
-    video: TrackSid,
+    video: Sent,
     done: watch::Receiver<Option<String>>,
 }
 
@@ -76,12 +76,11 @@ impl Lens {
 
 impl Filming {
     /// `preview` follows whether the call is on screen.
-    pub async fn start(me: &LocalParticipant, id: String, preview: Arc<AtomicBool>, tx: UnboundedSender<Event>) -> Result<Self, String> {
+    pub async fn start(out: &Out, id: String, preview: Arc<AtomicBool>, tx: UnboundedSender<Event>) -> Result<Self, String> {
         let source = NativeVideoSource::new(VideoResolution { width: HEIGHT * 16 / 9, height: HEIGHT }, false);
-        let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
         let (say, mut done) = watch::channel(None);
         let stop = Arc::new(AtomicBool::new(false));
-        let lens = Lens { source, tx, preview, shown: Instant::now() - Duration::from_secs(1) };
+        let lens = Lens { source: source.clone(), tx, preview, shown: Instant::now() - Duration::from_secs(1) };
         // The camera opens before anyone is told about it, so a busy one never shows as a black tile.
         let (ready, open) = tokio::sync::oneshot::channel();
         let s = stop.clone();
@@ -95,16 +94,16 @@ impl Filming {
             return Err(if why.is_empty() { "The camera didn't start".into() } else { why });
         }
         let po = TrackPublishOptions { source: TrackSource::Camera, video_codec: VideoCodec::VP8, video_encoding: Some(VideoEncoding { max_bitrate: 1_700_000, max_framerate: 30.0 }), simulcast: true, ..Default::default() };
-        match me.publish_track(LocalTrack::Video(track), po).await {
-            Ok(p) => Ok(Filming { stop, video: p.sid(), done }),
+        match out.video(source, po).await {
+            Ok(video) => Ok(Filming { stop, video, done }),
             Err(e) => { stop.store(true, Ordering::Relaxed); system::halt(); Err(format!("Couldn't send the camera: {e}")) }
         }
     }
 
-    pub async fn stop(self, me: &LocalParticipant) {
+    pub async fn stop(self, out: &Out) {
         self.stop.store(true, Ordering::Relaxed);
         system::halt();
-        let _ = me.unpublish_track(&self.video).await;
+        out.drop(self.video).await;
     }
 }
 
