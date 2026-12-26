@@ -169,7 +169,14 @@ adb shell locksettings set-pin 1234 > /dev/null; sleep 2
 focus() { adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r'; }
 asked() { for _ in $(seq 10); do focus | grep -qi "biometric\|credential" && return 0; sleep 1; done; return 1; }
 # The first Back may only close the keyboard.
-cancel() { for _ in 1 2 3; do adb shell input keyevent BACK; sleep 2; focus | grep -qi "biometric\|credential" || return 0; done; fail "couldn't cancel"; }
+cancel() {
+    for _ in 1 2 3; do
+        adb shell input keyevent BACK
+        # Pressing again too soon would send the app itself away.
+        for _ in 1 2 3 4 5 6; do sleep 1; focus | grep -q MainActivity && return 0; done
+    done
+    focus; fail "couldn't cancel"
+}
 pin() { sleep 1; adb shell input text 1234; adb shell input keyevent ENTER; sleep 4; }
 adb shell am force-stop $app; adb shell am start -W -n $app/.MainActivity; sleep 10
 adb shell input tap $((1080 - $(px 26))) $((bottom - $(px 28))); sleep 2; drawn "settings, for the lock"
@@ -204,7 +211,7 @@ at=$(python3 -c "
 from PIL import Image
 i = Image.open('/tmp/screen.png').convert('RGB'); p = [y for y in range(i.height // 4, i.height * 3 // 4) for c in [i.getpixel((int(60 * $(px 100) / 100), y))] if max(c) > 150 and max(c) - min(c) > 90]
 print(sum(p) // len(p))") || fail "no unlock button"
-adb shell input tap 540 "$at"; asked || fail "the button didn't ask"
+adb shell input tap 540 "$at"; asked || { focus; echo "tapped $at"; fail "the button didn't ask"; }
 pin; sleep 4; [ "$(signed_in)" != "$n" ] || fail "didn't sign in after unlocking"
 alive "unlocked"; drawn "unlocked"
 adb shell input keyevent HOME; sleep 5; adb shell am start -W -n $app/.MainActivity; sleep 3
