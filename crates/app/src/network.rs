@@ -17,6 +17,7 @@ fn kind_name(id: &str) -> &'static str { match id { "" => SYSTEM, "none" => NONE
 impl App {
     /// Uses what the settings say from now on, before anything connects.
     pub fn use_route(&mut self) {
+        remember(&self.store.data.connection);
         net::set_route(self.store.data.connection.route(self.vault.proxy()));
         self.http = rest::http_client("sign-in");
         self.pics.set_client(rest::media_client());
@@ -148,7 +149,17 @@ impl App {
     }
 }
 
+/// The settings in use, while they say to do as the device does. Android's proxy changes with the Wi-Fi network.
+static SYSTEMS: std::sync::Mutex<Option<Connection>> = std::sync::Mutex::new(None);
+fn remember(c: &Connection) { *SYSTEMS.lock().unwrap() = Some(c.clone()).filter(|c| c.proxy.is_empty()) }
+#[cfg(target_os = "android")]
+pub fn proxy_changed() {
+    let Some(c) = SYSTEMS.lock().unwrap().clone() else { return };
+    let new = c.route("");
+    if new.proxy != net::route().proxy { net::set_route(new) }
+}
+
 /// Before any window: what the background service needs.
 #[cfg(any(target_os = "android", test))]
-pub fn route_for(c: &Connection, pass: &str) { rl_core::use_runtime(crate::app::rt().handle().clone()); net::set_route(c.route(pass)) }
+pub fn route_for(c: &Connection, pass: &str) { rl_core::use_runtime(crate::app::rt().handle().clone()); remember(c); net::set_route(c.route(pass)) }
 

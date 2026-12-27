@@ -24,13 +24,14 @@ jobs:
         run: |
           cargo install cargo-audit --locked
           cargo audit
+          cargo audit --file plugins/Cargo.lock
 
   linux:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with: { toolchain: stable }
+        with: { toolchain: stable, targets: wasm32-unknown-unknown }
       - name: Compiler and libraries
         run: |
           # WebRTC's bundled C++ library needs clang 21 or later.
@@ -39,6 +40,10 @@ jobs:
           echo "CC=clang-21" >> "$GITHUB_ENV"; echo "CXX=clang++-21" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --workspace --locked
+      - name: The plugins on a real IRC server
+        run: |
+          cd plugins && cargo test --locked && cargo build --release --locked --target wasm32-unknown-unknown && cd ..
+          tests/irc.sh plugins/target/wasm32-unknown-unknown/release
       - name: Two-person call on a real LiveKit server
         run: |
           curl -sL https://github.com/livekit/livekit/releases/download/v1.9.1/livekit_1.9.1_linux_amd64.tar.gz | tar xz livekit-server
@@ -58,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with: { toolchain: stable }
+        with: { toolchain: stable, targets: wasm32-unknown-unknown }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release --locked -p rusty-lobby --bin rusty-lobby
       - name: Keep a secret in the real Credential Manager
@@ -101,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with: { toolchain: stable, targets: "aarch64-linux-android,x86_64-linux-android" }
+        with: { toolchain: stable, targets: "aarch64-linux-android,x86_64-linux-android,wasm32-unknown-unknown" }
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with: { distribution: temurin, java-version: "17" }
       - name: Android tools

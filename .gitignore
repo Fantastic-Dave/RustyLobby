@@ -6,3 +6,5 @@ android/app/libs/
 android/app/src/main/jniLibs/
 *.keystore
 *.jks
+*.whl
+*.tar.gz

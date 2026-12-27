@@ -2,7 +2,7 @@
 //! and this file is the bridge to it.
 
 use crate::app::{self, App};
-use jni::{objects::{GlobalRef, JByteArray, JByteBuffer, JClass, JObject, JShortArray, JString, JValue}, sys::{jboolean, jint}, JNIEnv, JavaVM};
+use jni::{objects::{GlobalRef, JByteArray, JByteBuffer, JClass, JObject, JLongArray, JObjectArray, JShortArray, JString, JValue}, sys::{jboolean, jint}, JNIEnv, JavaVM};
 use rl_core::FilePart;
 use std::{cell::RefCell, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, OnceLock}};
 
@@ -12,6 +12,8 @@ static ACTIVITY: std::sync::Mutex<Option<GlobalRef>> = std::sync::Mutex::new(Non
 static SERVICE: std::sync::Mutex<Option<GlobalRef>> = std::sync::Mutex::new(None);
 static DATA: OnceLock<PathBuf> = OnceLock::new();
 static STAY: AtomicBool = AtomicBool::new(false);
+/// The app itself stays connected in the background, so it does the notifying too.
+static HELD: AtomicBool = AtomicBool::new(false);
 static VISIBLE: AtomicBool = AtomicBool::new(true);
 
 type Then = Box<dyn FnOnce(&mut App, bool)>;
@@ -59,7 +61,7 @@ pub fn data_dir() -> PathBuf { DATA.get().cloned().unwrap_or_default() }
 pub fn open_url(u: &str) { text("openUrl", &[u]) }
 pub fn copy(t: &str) { text("copy", &[t]) }
 /// The background service does this while it's on and the window isn't.
-pub fn notify(t: &str, b: &str) { if !visible() && !STAY.load(Ordering::Relaxed) { text("notifyMessage", &[t, b]) } }
+pub fn notify(t: &str, b: &str) { if !visible() && (!STAY.load(Ordering::Relaxed) || HELD.load(Ordering::Relaxed)) { text("notifyMessage", &[t, b]) } }
 pub fn pick_files() { simple("pickFiles") }
 pub fn call_started(_: &str) { simple("callStarted") }
 pub fn call_ended() { simple("callEnded") }
@@ -74,6 +76,22 @@ pub fn run(ui: &crate::App) -> Result<(), slint::PlatformError> { slint::Compone
 pub fn stay(on: bool) {
     STAY.store(on, Ordering::Relaxed);
     call(|e, a| e.call_method(a, "stay", "(Z)V", &[JValue::Bool(on as jboolean)]).map(drop))
+}
+pub fn hold(on: bool) {
+    if HELD.swap(on, Ordering::Relaxed) != on { call(|e, a| e.call_method(a, "hold", "(Z)V", &[JValue::Bool(on as jboolean)]).map(drop)) }
+}
+/// Other apps can't look into this one's folders, so they get a copy.
+pub fn show_files(dir: &std::path::Path, name: &str) {
+    let z = match crate::zip::folder(dir) {
+        Ok(z) if z.is_empty() => return app::later(|a| a.toast("There's nothing in it yet")),
+        Ok(z) => z,
+        Err(e) => return app::later(move |a| a.toast(&e.to_string())),
+    };
+    app::later(|a| a.picking = true);
+    call(|e, a| {
+        let (n, d) = (e.new_string(name)?, e.byte_array_from_slice(&z)?);
+        e.call_method(a, "saveFile", "(Ljava/lang/String;[B)V", &[JValue::Object(&n), JValue::Object(&d)]).map(drop)
+    })
 }
 /// 0: no way to lock the app here. 1: only with the phone's screen lock. 2: with a fingerprint or face too.
 pub fn finger_state() -> i32 {
@@ -131,6 +149,19 @@ extern "system" fn Java_app_rustylobby_MainActivity_nativeInit(env: JNIEnv, act:
 extern "system" fn Java_app_rustylobby_MainActivity_nativeVisible(_: JNIEnv, _: JClass, on: jboolean) {
     VISIBLE.store(on != 0, Ordering::Relaxed);
     app::post(move |a| if on != 0 { a.came_back() } else { a.went_away() });
+}
+
+/// In both processes: the networks there are now, each with its addresses.
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_Networks_nativeNetworks(mut env: JNIEnv, _: JClass, names: JObjectArray, ips: JObjectArray, handles: JLongArray, proxy: JString) {
+    let n = env.get_array_length(&names).unwrap_or(0);
+    let mut h = vec![0i64; n.max(0) as usize];
+    if env.get_long_array_region(&handles, 0, &mut h).is_err() { return }
+    let mut get = |a: &JObjectArray, i| { let s = JString::from(env.get_object_array_element(a, i).ok()?); let t = env.get_string(&s).ok().map(String::from); let _ = env.delete_local_ref(s); t };
+    let list = (0..n).filter_map(|i| Some(rl_core::net::Interface { name: get(&names, i)?, ips: get(&ips, i)?.split(' ').filter_map(|x| x.split('%').next()?.parse().ok()).collect(), handle: h[i as usize] as u64 })).collect();
+    let proxy = env.get_string(&proxy).map(String::from).unwrap_or_default();
+    rl_core::net::set_android(list, proxy);
+    crate::network::proxy_changed()
 }
 
 /// The window left the screen, and isn't just behind a dialog.

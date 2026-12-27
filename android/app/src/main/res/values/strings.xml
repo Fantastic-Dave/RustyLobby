@@ -23,5 +23,7 @@
     <string name="unlock_set">Lock Rusty Lobby</string>
     <string name="unlock_gone">Your phone\'s screen lock was removed or changed, so this can\'t open your sign-ins any more</string>
     <string name="unlock_failed">This phone couldn\'t check your fingerprint</string>
+    <string name="saved">Saved</string>
+    <string name="not_saved">Couldn\'t save it there</string>
     <string name="open_me">Open Rusty Lobby to get messages again</string>
 </resources>

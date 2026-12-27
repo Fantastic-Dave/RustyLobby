@@ -191,7 +191,7 @@ fn no(b: &bool) -> bool { !b }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Message {
-    /// Later messages need later IDs. The kit's `ids` makes them.
+    /// Later messages need later IDs. The kit's `message_id` makes them.
     pub id: String,
     pub channel: String,
     pub author: String,

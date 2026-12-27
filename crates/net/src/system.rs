@@ -2,6 +2,10 @@
 
 use crate::{Kind, Proxy, Route};
 
+/// `host:port` as Java knows it. Android sets one for each Wi-Fi network.
+#[cfg(target_os = "android")]
+pub(crate) static ANDROID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 pub fn route() -> Route {
     let var = |n: &[&str]| n.iter().find_map(|n| std::env::var(n).ok()).filter(|v| !v.trim().is_empty());
     let mut r = Route { local_direct: true, ..Default::default() };
@@ -10,6 +14,8 @@ pub fn route() -> Route {
         r.skip = var(&["NO_PROXY", "no_proxy"]).map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
         return r;
     }
+    #[cfg(target_os = "android")]
+    { r.proxy = parse(&ANDROID.lock().unwrap()); }
     #[cfg(windows)]
     windows(&mut r);
     r

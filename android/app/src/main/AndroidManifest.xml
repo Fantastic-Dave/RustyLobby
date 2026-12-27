@@ -31,6 +31,9 @@
         <service android:name=".StayService" android:exported="false" android:process=":stay" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps a chat connection open so messages arrive without a push service" />
         </service>
+        <service android:name=".HoldService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps chat networks from plugins, such as IRC, connected without a push service" />
+        </service>
         <receiver android:name=".StayService$Boot" android:exported="false" android:process=":stay">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

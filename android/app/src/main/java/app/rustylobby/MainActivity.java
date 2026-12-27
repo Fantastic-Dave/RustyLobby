@@ -35,7 +35,7 @@ import javax.crypto.Cipher;
 public class MainActivity extends NativeActivity {
     static { System.loadLibrary("rusty_lobby"); }
 
-    private static final int FILES = 1, SHARE = 2, MIC = 3, NOTIFY = 4, CAMERA = 5;
+    private static final int FILES = 1, SHARE = 2, MIC = 3, NOTIFY = 4, CAMERA = 5, SAVE = 6;
     private static final int MAX_FILE = 100 * 1024 * 1024;
     private int shareHeight, shareFps;
     private boolean shareAudio;
@@ -52,6 +52,7 @@ public class MainActivity extends NativeActivity {
 
     @Override protected void onCreate(Bundle state) {
         nativeInit(getApplicationContext());
+        Networks.watch(this);
         StayService.channels(this);
         super.onCreate(state);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -60,8 +61,14 @@ public class MainActivity extends NativeActivity {
 
     @Override protected void onResume() { super.onResume(); resumed = true; nativeVisible(true); if (waiting != null) { Runnable r = waiting; waiting = null; r.run(); } }
     @Override protected void onStart() { super.onStart(); shown = true; bind(); }
-    @Override protected void onStop() { shown = false; nativeGone(); unbind(); if (staying) StayService.start(this, false); super.onStop(); }
-    @Override protected void onDestroy() { CameraFeed.stop(); unbind(); super.onDestroy(); }
+    @Override protected void onStop() { shown = false; nativeGone(); if (!held) { unbind(); if (staying) StayService.start(this, false); } super.onStop(); }
+    @Override protected void onDestroy() {
+        CameraFeed.stop();
+        // The other service signs in as soon as this one lets go.
+        if (held && isFinishing()) HoldService.set(this, false);
+        unbind();
+        super.onDestroy();
+    }
     @Override protected void onPause() { resumed = false; nativeVisible(false); super.onPause(); }
 
     byte[] seal(byte[] d) { return Keys.seal(d); }
@@ -130,7 +137,7 @@ public class MainActivity extends NativeActivity {
 
     void notifyMessage(String title, String body) { StayService.show(this, title, body); }
 
-    private boolean staying, shown, bound;
+    private boolean staying, shown, bound, held;
     private final ServiceConnection link = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName n, IBinder b) { service = b; giveKey(); }
         @Override public void onServiceDisconnected(ComponentName n) { service = null; }
@@ -159,6 +166,35 @@ public class MainActivity extends NativeActivity {
             staying = on;
             if (on) { StayService.start(this, shown); bind(); } else { unbind(); StayService.stop(this); }
         });
+    }
+
+    /**
+     * The app itself stays connected in the background, for plugins. The binding then stays too, which
+     * keeps the background service signed out, until Android ends this process or the app is closed.
+     */
+    void hold(boolean on) {
+        runOnUiThread(() -> {
+            if (held == on) return;
+            held = on;
+            HoldService.set(this, on);
+            if (!on && !shown) { unbind(); if (staying) StayService.start(this, false); }
+        });
+    }
+
+    private byte[] saving;
+
+    /** Asks where to put a file, then writes it there. */
+    void saveFile(String name, byte[] data) {
+        runOnUiThread(() -> {
+            saving = data;
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE, name);
+            try { startActivityForResult(i, SAVE); } catch (ActivityNotFoundException e) { saving = null; nativeProblem(getString(R.string.no_files)); }
+        });
+    }
+
+    private void write(Uri to, byte[] data) {
+        try (java.io.OutputStream out = getContentResolver().openOutputStream(to, "wt")) { out.write(data); nativeProblem(getString(R.string.saved)); }
+        catch (Exception e) { android.util.Log.w("RustyLobby", e); nativeProblem(getString(R.string.not_saved)); }
     }
 
     /** Without this, Android holds messages back while the phone sleeps. */
@@ -235,6 +271,10 @@ public class MainActivity extends NativeActivity {
                 try { startForegroundService(i); } catch (IllegalStateException e) { ok = false; }
             }
             nativeShare(ok);
+        } else if (code == SAVE) {
+            byte[] d = saving;
+            saving = null;
+            if (d != null && result == Activity.RESULT_OK && data != null && data.getData() != null) { Uri to = data.getData(); new Thread(() -> write(to, d)).start(); }
         } else if (code == FILES && result == Activity.RESULT_OK && data != null) {
             java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
             if (data.getClipData() != null) for (int i = 0; i < Math.min(10, data.getClipData().getItemCount()); i++) uris.add(data.getClipData().getItemAt(i).getUri());

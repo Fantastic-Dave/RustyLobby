@@ -256,3 +256,64 @@ for _ in $(seq 30); do [ "$(note 'to get messages again')" -gt 0 ] && break; sle
 echo "ok: says so when it can't watch for messages"
 adb logcat -d | grep -E "RustyLobby|AndroidRuntime" | tail -30 || true
 adb shell locksettings clear --old 1234 > /dev/null || true
+
+# ---- plugins: IRC and the chat log, awake in the background, and tied to one network
+adb shell svc wifi enable; adb shell pm clear $app > /dev/null; adb install -r -g "$1" > /dev/null
+work=$(mktemp -d)
+curl -sfL https://github.com/ergochat/ergo/releases/download/v2.14.0/ergo-2.14.0-linux-x86_64.tar.gz | tar xz -C "$work" --strip-components 1
+sed -i '/"\[::1\]:6667":/d' "$work/default.yaml"; cp "$work/default.yaml" "$work/ircd.yaml"
+(cd "$work" && ./ergo mkcerts --quiet && ./ergo initdb --quiet && exec ./ergo run > /tmp/ergo.log 2>&1) &
+sleep 4; mkfifo "$work/say"
+python3 - "$work/say" > /tmp/irc.log <<'P' &
+import socket, sys, threading, time
+s = socket.create_connection(("127.0.0.1", 6667)); f = s.makefile("r", errors="replace"); w = lambda l: s.sendall((l + "\r\n").encode())
+def read():
+    for l in f:
+        if l.startswith("PING"): w("PONG" + l[4:].strip())
+        print(l.strip(), flush=True)
+threading.Thread(target=read, daemon=True).start(); w("NICK mira"); w("USER mira 0 * :Mira"); time.sleep(3); w("JOIN #rust")
+while True:
+    for l in open(sys.argv[1]): w(l.strip())
+P
+sleep 5
+heard() { grep -cE ":dave.* $1" /tmp/irc.log || true; }
+irc() { echo "$1" > "$work/say"; }
+wait_for() { for _ in $(seq "$3"); do [ "$(heard "$1")" -ge "$2" ] && return; sleep 1; done; adb exec-out screencap -p > "/tmp/screens/$(date +%s) irc.png"; tail -5 /tmp/irc.log; fail "IRC didn't see: $1, $2 times"; }
+owner=$(adb shell stat -c %u /data/data/$app | tr -d '\r')
+settings() {
+    adb shell am force-stop $app; adb shell "mkdir -p $data; rm -rf $data/vault.json"
+    python3 - "$1" > /tmp/settings.json <<'P'
+import json, sys
+irc = json.dumps({"server": "10.0.2.2", "nick": "dave", "channels": "#rust", "tls": "", "port": "6667"})
+print(json.dumps({"seasonal": False, "connection": {"interface": sys.argv[1]},
+    "plugins": [{"id": "irc", "on": True, "granted": {"connect": ["account"], "notify": True}}, {"id": "chat-log", "on": True, "granted": {"messages": True, "files": True}}],
+    "accounts": [{"net": "fluxer", "origin": "http://127.0.0.1:9100", "token": "flx_good", "name": "dave"}, {"net": "plugin:irc", "origin": "10.0.2.2", "token": irc, "name": "dave"}]}))
+P
+    adb push /tmp/settings.json $data/settings.json > /dev/null
+    adb shell "chown -R $owner:$owner $data; chmod 700 $data; chmod 600 $data/settings.json; restorecon -R $data"
+    adb shell am start -W -n $app/.MainActivity > /dev/null
+}
+settings ""; wait_for "JOIN" 1 40; sleep 3; alive "with plugins"; drawn "with IRC"
+n=$(signed_in); adb shell input keyevent HOME; sleep 6
+irc "PRIVMSG dave :irc while away"; say '{"user":"102","channel":"700","text":"fluxer while held"}'; sleep 5
+[ "$(note 'irc while away')" -gt 0 ] || fail "no notification from IRC in the background"
+[ "$(note 'fluxer while held')" -gt 0 ] || fail "no notification from Fluxer while the app stays awake"
+[ "$(heard QUIT)" = 0 ] || fail "IRC disconnected in the background"
+[ "$(signed_in)" = "$n" ] || fail "the background service signed in as well"
+echo "ok: IRC stays connected in the background and notifies, with one sign-in"
+adb shell am start -W -n $app/.MainActivity > /dev/null; sleep 3; adb shell input keyevent HOME; sleep 3
+adb shell "cat $data/plugins/chat-log/files/*/*/*" > /tmp/chat.log 2>/dev/null || true; adb shell "find $data/plugins -type f"
+grep -q "<mira> irc while away" /tmp/chat.log && grep -q "fluxer while held" /tmp/chat.log || { head /tmp/chat.log; fail "the chat log lacks what was said"; }
+echo "ok: both networks are in the chat log"
+adb shell kill -9 $(main); wait_for "QUIT" 1 20; sleep 8
+[ "$(signed_in)" != "$n" ] || fail "the background service didn't take over"
+echo "ok: the background service takes over when Android ends the app"
+
+# Mobile data reaches the same server, so staying away from it is the app's doing.
+settings "Wi-Fi"; wait_for "JOIN" 2 60; sleep 2; drawn "on Wi-Fi only"
+q=$(heard QUIT); adb shell svc wifi disable; sleep 5
+adb shell "ping -c1 -W3 10.0.2.2" | grep "1 received" || echo "(no mobile data on this phone, so the next check proves less)"
+adb shell am start -W -n $app/.MainActivity > /dev/null; sleep 35; j=$(heard JOIN); drawn "without Wi-Fi"
+[ "$j" = 2 ] || fail "it used another network when Wi-Fi was gone"
+adb shell svc wifi enable; wait_for "JOIN" 3 180
+echo "ok: keeps to the chosen network"; alive "at the end"

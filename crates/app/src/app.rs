@@ -140,7 +140,7 @@ pub struct App {
     locked: bool,
     asking: bool,
     /// Choosing a file opens another app, and coming back from that is no reason to lock.
-    picking: bool,
+    pub picking: bool,
     left: Option<(Instant, i64)>,
     pub known: Vec<crate::plugins::Known>,
     /// Plugins that watch messages.

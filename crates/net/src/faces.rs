@@ -28,7 +28,7 @@ pub fn interfaces() -> Vec<Interface> {
 static ANDROID: std::sync::Mutex<Vec<Interface>> = std::sync::Mutex::new(vec![]);
 /// Only Java can list networks on Android, and tells us each time they change.
 #[cfg(target_os = "android")]
-pub fn set_android(l: Vec<Interface>) { *ANDROID.lock().unwrap() = l }
+pub fn set_android(l: Vec<Interface>, proxy: String) { *ANDROID.lock().unwrap() = l; *crate::system::ANDROID.lock().unwrap() = proxy }
 #[cfg(target_os = "android")]
 pub fn interfaces() -> Vec<Interface> { ANDROID.lock().unwrap().clone() }
 

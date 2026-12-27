@@ -22,6 +22,12 @@ fn plugins() {
     let src = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../plugins");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     for d in ["api/src", "kit/src", "irc/src", "irc/plugin.json", "logger/src", "logger/plugin.json", "Cargo.toml", "Cargo.lock"] { println!("cargo:rerun-if-changed={}", src.join(d).display()) }
+    // Already built elsewhere, for a toolchain without the wasm target.
+    println!("cargo:rerun-if-env-changed=RL_PLUGINS");
+    if let Some(d) = env::var_os("RL_PLUGINS").map(PathBuf::from) {
+        for p in ["irc.wasm", "logger.wasm"] { std::fs::copy(d.join(p), out.join(p)).expect("RL_PLUGINS holds the plugins"); }
+        return;
+    }
     let mut c = Command::new(env::var("CARGO").unwrap());
     c.current_dir(&src).args(["build", "--release", "--locked", "--target", "wasm32-unknown-unknown", "-p", "irc", "-p", "logger", "--target-dir"]).arg(out.join("plugins"));
     // What this build was told about its own target means nothing to theirs.

@@ -177,7 +177,7 @@ pub(crate) async fn dial_ips(ips: &[IpAddr], port: u16, face: Option<&Interface>
 }
 
 async fn one(to: SocketAddr, face: Option<&Interface>) -> io::Result<TcpStream> {
-    let s = socket2::Socket::new(socket2::Domain::for_address(to), socket2::Type::STREAM.cloexec(), Some(socket2::Protocol::TCP))?;
+    let s = socket2::Socket::new(socket2::Domain::for_address(to), socket2::Type::STREAM, Some(socket2::Protocol::TCP))?;
     s.set_nonblocking(true)?;
     if let Some(f) = face { faces::bind(&s, f, to.is_ipv6())? }
     let s = tokio::net::TcpSocket::from_std_stream(s.into());

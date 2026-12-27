@@ -51,6 +51,7 @@ public class StayService extends Service {
     };
 
     private void watch() {
+        Networks.watch(this);
         int r = nativeWatch(getFilesDir().getPath(), key);
         // After a restart of the phone nobody has unlocked the app yet, and messages would just stop.
         if (r == 2) show(this, getString(R.string.app_name), getString(R.string.open_me));
@@ -61,10 +62,15 @@ public class StayService extends Service {
     @Override public void onRebind(Intent i) { bound = true; nativeUnwatch(); }
     @Override public boolean onUnbind(Intent i) { bound = false; watch(); return true; }
 
+    /** The quiet notification Android asks for in return for staying awake. */
+    static Notification steady(Context c) {
+        channels(c);
+        PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(c, "stay").setSmallIcon(R.drawable.ic_note).setContentTitle(c.getString(R.string.connected)).setContentIntent(open).setOngoing(true).setShowWhen(false).build();
+    }
+
     @Override public int onStartCommand(Intent i, int flags, int id) {
-        channels(this);
-        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, "stay").setSmallIcon(R.drawable.ic_note).setContentTitle(getString(R.string.connected)).setContentIntent(open).setOngoing(true).setShowWhen(false).build();
+        Notification n = steady(this);
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(2, n);

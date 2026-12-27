@@ -10,6 +10,8 @@ mod pics;
 mod plugins;
 mod render;
 #[cfg(any(target_os = "android", test))]
+mod zip;
+#[cfg(any(target_os = "android", test))]
 mod watch;
 
 #[cfg(target_os = "android")]

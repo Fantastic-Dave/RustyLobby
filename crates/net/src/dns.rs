@@ -1,7 +1,9 @@
 //! Names to addresses. Normally the system does it. With a chosen interface it can't be asked,
 //! because its question would leave by whatever way the system likes, and show it to that network.
 
-use crate::{err, faces, tls, Route};
+#[cfg(any(test, not(target_os = "android")))]
+use crate::tls;
+use crate::{err, faces, Route};
 use std::{collections::HashMap, io, net::IpAddr, sync::Mutex, time::{Duration, Instant}};
 
 static KNOWN: Mutex<Option<HashMap<String, (Instant, Vec<IpAddr>)>>> = Mutex::new(None);

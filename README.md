@@ -1,10 +1,10 @@
 # Rusty Lobby
 
-Fluxer and Stoat in one client, written in Rust. Android first, with Windows and Linux from the same code.
+Fluxer, Stoat and IRC in one client, written in Rust, with plugins for more. Android first, with Windows and Linux from the same code.
 
 An independent project, not made or endorsed by Fluxer or Stoat.
 
-**Status: 0.2, untested.** It has been run against stand-in servers that follow both networks' published protocols and a real LiveKit server. It has not yet been used with real accounts or on a real phone.
+**Status: 0.4, a pre-release.** Signing in and messages have been used with real accounts on a real phone. Most of the rest has only been run against stand-in servers, a real LiveKit server and a real IRC server.
 
 ## What it does
 
@@ -19,7 +19,28 @@ An independent project, not made or endorsed by Fluxer or Stoat.
 - Fluxer's direct (peer-to-peer) calls. The app asks first, because the others can see your IP address.
 - Notifications after the window is closed. Android runs a small service for this, and desktops keep an icon near the clock.
 - 11 themes in the style of Discord, and 12 seasonal looks that change by date. Settings has a switch to turn them off.
+- Plugins, each closed off from the rest of the app. IRC and a chat log are included (see below).
+- Proxies, Tor, and keeping to one network interface such as a VPN (see below).
 - An API console with every request in both published APIs (Fluxer's admin-only ones left out), for whatever has no screen of its own yet.
+
+## Plugins
+
+Settings, Plugins. All are off until you turn them on, and each one first says what it wants to do. A plugin runs in a WebAssembly sandbox: it can't see your Fluxer or Stoat sign-ins, open other files, or connect anywhere you didn't agree to.
+
+- **IRC**: Libera.Chat, OFTC, any other network, or your own bouncer. Encrypted by default, with account sign-in (SASL), colours, history, replies and reactions where the server has them, channel lists, topics, bans, `/` commands and people you follow.
+- **Chat log**: keeps messages from every network in plain text or JSON files on your device. Read and search them in the app. It writes every ten minutes unless you change that.
+
+Only add others from people you trust. [How to write one](docs/PLUGINS.md).
+
+## Proxies, Tor and VPNs
+
+Settings, *Proxy, Tor and VPN*. What you choose covers every network, pictures and plugins, and if it isn't working nothing is sent another way.
+
+- **Proxy**: Tor, SOCKS5, SOCKS4a, SOCKS4, HTTP or HTTPS, with a user name and password if needed. Tor has to be running already: Orbot on a phone, or Tor or Tor Browser on a computer. Each account then gets a route of its own.
+- **Network interface**: pick your VPN, and everything stops when it drops, calls included.
+- Calls can't go through a proxy, so they're off while one is set. You can allow them outside it, which shows your real IP address.
+- With only an interface chosen, a call's own server is still looked up through your system's DNS.
+- Links open in your browser, which has settings of its own.
 
 ## Noise cancelling
 
@@ -48,18 +69,21 @@ Maximum also takes 25 dB more than Strong out of the pauses. Gate and Classic ar
 ## Not there yet
 
 - Passkeys inside the app itself. Phones only allow those for a site's own apps, so signing in goes through your browser.
+- Voice and file uploads in plugins. IRC file transfers (DCC) are left out on purpose, because they show your address to the other person.
+- IRC and the chat log while the app is swiped away on Android. They stay on while it's only in the background.
 - Notifications through Google's push service. That needs a server run by the app's maker.
 
 ## Your data
 
-The app talks only to the servers you sign in to and their voice and picture servers. There is no telemetry.
+The app talks only to the servers you sign in to and their voice and picture servers. The address check in the connection settings also asks the Tor Project's website, and only when you press it. If you pick a network interface, server names are looked up through Cloudflare or Quad9 over HTTPS on computers. There is no telemetry.
 
 Files are in `~/.config/rusty-lobby` on Linux and `%APPDATA%\rusty-lobby` on Windows, readable only by your user:
 
 - `settings.json`: your choices. No sign-ins.
-- `vault.json`: your sign-ins, encrypted with XChaCha20-Poly1305.
+- `vault.json`: your sign-ins and proxy password, encrypted with XChaCha20-Poly1305.
+- `plugins`: plugins you added, and what they keep. The chat log isn't encrypted.
 
-Messages, pictures and logs are kept in memory and never written to disk. The two files are written only when something in them changes, and quick changes are combined into one write.
+Unless you turn on the chat log, messages, pictures and logs are kept in memory and never written to disk. The two files are written only when something in them changes, and quick changes are combined into one write.
 
 ## Security
 
@@ -76,7 +100,7 @@ Messages, pictures and logs are kept in memory and never written to disk. The tw
 
 Any push to `main` builds all three on GitHub Actions. Pushing a tag such as `v0.2.0` also publishes a pre-release.
 
-Locally: `cargo run --release -p rusty-lobby`. Linux needs clang 21 or later in `CC` and `CXX`, because WebRTC does.
+Locally: `rustup target add wasm32-unknown-unknown` for the included plugins, then `cargo run --release -p rusty-lobby`. Linux needs clang 21 or later in `CC` and `CXX`, because WebRTC does.
 
 To sign Android builds with your own key, so updates install over each other, add the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`.
 
@@ -85,6 +109,8 @@ To sign Android builds with your own key, so updates install over each other, ad
 | Folder | What's in it |
 | --- | --- |
 | `crates/core` | Both networks behind one client, plus themes, formatting and settings |
+| `crates/net` | Every connection: proxies, Tor, interfaces |
+| `plugins` | IRC, the chat log, and the kit to write others |
 | `crates/voice` | Calls, camera and screen sharing, over LiveKit or directly |
 | `crates/denoise` | Noise cancelling |
 | `crates/app` | The interface (Slint) and app logic |
