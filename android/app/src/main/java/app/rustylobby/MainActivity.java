@@ -55,6 +55,8 @@ public class MainActivity extends NativeActivity {
         Networks.watch(this);
         StayService.channels(this);
         super.onCreate(state);
+        // NativeActivity has just replaced the manifest's choice. Without this, Android opens the keyboard by itself.
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
     }
