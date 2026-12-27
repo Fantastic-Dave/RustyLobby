@@ -234,6 +234,7 @@ echo "ok: messages arrive while locked"
 n=$(signed_in); adb shell am start -W -n $app/.MainActivity; asked || fail "didn't ask when starting"
 sleep 4; [ "$(signed_in)" = "$n" ] || fail "signed in before being unlocked"
 cancel; alive "after cancelling"; drawn "locked"
+adb shell dumpsys input_method | grep -q "mInputShown=true" && fail "the keyboard covers the lock screen"
 [ "$(signed_in)" = "$n" ] || fail "cancelling unlocked it"
 at=$(python3 -c "
 from PIL import Image
