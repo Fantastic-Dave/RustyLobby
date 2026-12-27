@@ -143,3 +143,24 @@ async fn announced_sizes_stay_within_the_limit() {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
+
+/// Needs RL_NET, an interface that leads to a LiveKit server at RL_SERVER.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn works_on_a_chosen_interface() {
+    let Ok(name) = std::env::var("RL_NET") else { return };
+    let ip = std::env::var("RL_SERVER").expect("RL_SERVER");
+    rl_net::set_route(rl_net::Route { interface: name, ..Default::default() });
+    let o = Options { devices: false, share_height: 720, ..Default::default() };
+    let url = format!("ws://{ip}:7880");
+    let (a, mut ra) = Voice::join(url.clone(), token("bound", "user_1_c"), None, o.clone());
+    let (b, mut rb) = Voice::join(url, token("bound", "user_2_c"), None, o);
+    until(&mut ra, "a", |e| matches!(e, Event::Connected { .. }).then_some(())).await;
+    until(&mut rb, "b", |e| matches!(e, Event::Connected { .. }).then_some(())).await;
+    a.share(Some(Source { kind: SourceKind::Pattern, id: 0, title: String::new() }));
+    until(&mut rb, "feed", |e| matches!(e, Event::FeedOn(_, Feed::Screen)).then_some(())).await;
+    b.watch("1", Feed::Screen, true);
+    let mut n = 0;
+    until(&mut rb, "frames", |e| match e { Event::Frame(..) => { n += 1; (n > 10).then_some(()) } _ => None }).await;
+    rl_net::set_route(Default::default());
+}

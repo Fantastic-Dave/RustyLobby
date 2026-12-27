@@ -3151,6 +3151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.13.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b2eeee38fef3aa9b4cc5f1beea8a2444fc00e7377cafae396de3f5c2065e24"
+dependencies = [
+ "libc",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5879,6 +5889,7 @@ dependencies = [
  "log",
  "pbkdf2",
  "reqwest",
+ "rl-net",
  "serde",
  "serde_json",
  "sha2",
@@ -5897,6 +5908,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rl-net"
+version = "0.3.1"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "if-addrs",
+ "libc",
+ "log",
+ "rustls-pki-types",
+ "serde_json",
+ "sha2",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "webpki-roots 1.0.12",
+ "winreg",
+]
+
+[[package]]
 name = "rl-voice"
 version = "0.3.1"
 dependencies = [
@@ -5909,6 +5939,7 @@ dependencies = [
  "log",
  "pulseaudio",
  "rl-denoise",
+ "rl-net",
  "serde_json",
  "tokio",
  "wasapi",
@@ -8568,6 +8599,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winreg"
+version = "0.55.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb5a765337c50e9ec252c2069be9bf91c7df47afb103b642ba3a53bf8101be97"
+dependencies = [
+ "cfg-if",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

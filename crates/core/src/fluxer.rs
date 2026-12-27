@@ -710,7 +710,7 @@ async fn gateway(url: String, token: String, parse: Parse, mut cmds: UnboundedRe
 
 #[allow(clippy::too_many_arguments)]
 async fn session(url: &str, token: &str, parse: &Parse, cmds: &mut UnboundedReceiver<Value>, events: &UnboundedSender<Event>, voice: &Mutex<Option<(Option<Id>, Id, Option<String>)>>, resume: &mut Option<Resume>, me: &mut String) -> std::result::Result<Ended, Box<dyn std::error::Error + Send + Sync>> {
-    let sock = crate::rest::socket(url, "v=1&encoding=json").await?;
+    let sock = crate::rest::socket(url, "v=1&encoding=json", &crate::rest::tag(token)).await?;
     let (mut tx, mut rx) = sock.split();
     let mut beat = tokio::time::interval(Duration::from_secs(3600));
     let mut acked = true;

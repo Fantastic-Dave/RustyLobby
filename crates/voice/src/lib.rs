@@ -151,6 +151,32 @@ impl Voice {
     pub fn leave(&self) { let _ = self.cmd.send(Cmd::Leave); }
 }
 
+/// Why a call can't start with the proxy or network interface chosen now.
+pub fn blocked() -> Option<String> {
+    let r = rl_net::route();
+    if r.proxy.is_some() && !r.calls_outside { return Some("Calls can't go through a proxy, so they're off while one is in use. Settings, Connection can let them go without it.".into()) }
+    if !r.interface.is_empty() && !rl_net::interfaces().iter().any(|i| i.name == r.interface && !i.ips.is_empty()) { return Some(format!("{} isn't connected, so calls are off", r.interface)) }
+    None
+}
+
+/// Keeps the call's sockets on the chosen interface for as long as this lives.
+pub(crate) struct Confined(tokio::task::JoinHandle<()>);
+impl Drop for Confined { fn drop(&mut self) { self.0.abort() } }
+
+pub(crate) fn confine() -> Result<Confined, String> {
+    if let Some(m) = blocked() { return Err(m) }
+    let set = || {
+        let name = rl_net::route().interface.clone();
+        if name.is_empty() { return webrtc_sys::capture_filter::set_interface(None) }
+        // Gone means no addresses, and then no network at all.
+        let f = rl_net::interfaces().into_iter().find(|i| i.name == name).unwrap_or_default();
+        webrtc_sys::capture_filter::set_interface(Some((&name, &f.ips, f.handle)));
+    };
+    set();
+    // A VPN can come back with another address.
+    Ok(Confined(tokio::spawn(async move { loop { tokio::time::sleep(Duration::from_secs(3)).await; set() } })))
+}
+
 /// LiveKit identity to user ID: `user_ID_CONNECTION` and `m:ID` on Fluxer, the bare ID on Stoat.
 pub fn user_of(identity: &str) -> &str {
     if let Some(r) = identity.strip_prefix("user_") {
@@ -205,6 +231,9 @@ async fn run(url: String, token: String, key: Option<String>, mut opts: Options,
         ro.encryption = Some(E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), k.into_bytes()) });
     }
     let audio = media::open_audio(&opts)?;
+    let _confined = confine()?;
+    // The call library opens its own connection to the server, and reads proxy settings of its own.
+    let (url, _tunnel) = rl_net::tunnel(&url, "call").await.map_err(|e| e.to_string())?;
     let connect = Room::connect(&url, &token, ro);
     tokio::pin!(connect);
     // Buttons work while connecting. Muting has to count before the microphone is first sent.

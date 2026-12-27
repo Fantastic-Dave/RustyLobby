@@ -153,6 +153,7 @@ fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| 
 type Res = Result<(), String>;
 
 pub(crate) async fn run(d: Direct, opts: Options, mut cmds: UnboundedReceiver<Cmd>, tx: UnboundedSender<Event>) -> Result<(), String> {
+    let _confined = crate::confine()?;
     let audio = open_audio(&opts)?;
     let local = Local::new();
     let (back, mut news) = unbounded_channel();

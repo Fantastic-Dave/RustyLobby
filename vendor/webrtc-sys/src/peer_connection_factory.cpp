@@ -47,7 +47,20 @@
 #include "livekit/video_decoder_factory.h"
 #include "livekit/video_encoder_factory.h"
 #include "livekit/webrtc.h"
+#include "rtc_base/network.h"
+#include "rtc_base/network_monitor.h"
+#include "rtc_base/socket_server.h"
 #include "rtc_base/thread.h"
+#include <mutex>
+#include <string>
+#if defined(__linux__)
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+#if defined(__ANDROID__)
+#include <android/multinetwork.h>
+#endif
 #include "webrtc-sys/src/peer_connection.rs.h"
 #include "webrtc-sys/src/peer_connection_factory.rs.h"
 
@@ -176,6 +189,118 @@ extern "C" void lobby_set_capture_options(bool echo, bool gain, bool noise) {
   g_noise_suppression.store(noise);
 }
 
+// Rusty Lobby: calls stay on the network interface the person chose. Nothing chosen changes nothing.
+struct ChosenInterface {
+  std::mutex lock;
+  bool only = false;
+  std::string name;
+  std::string addresses;  // Separated by commas, with one at each end.
+  uint64_t android = 0;
+};
+static ChosenInterface& Chosen() {
+  static ChosenInterface* c = new ChosenInterface();
+  return *c;
+}
+extern "C" void lobby_set_interface(bool only, const char* name,
+                                    const char* addresses, uint64_t android) {
+  ChosenInterface& c = Chosen();
+  std::lock_guard<std::mutex> l(c.lock);
+  c.only = only;
+  c.name = name;
+  c.addresses = addresses;
+  c.android = android;
+}
+
+class LobbyNetworks : public webrtc::BasicNetworkManager {
+ public:
+  using webrtc::BasicNetworkManager::BasicNetworkManager;
+
+  std::vector<const webrtc::Network*> GetNetworks() const override {
+    std::vector<const webrtc::Network*> all =
+        webrtc::BasicNetworkManager::GetNetworks();
+    ChosenInterface& c = Chosen();
+    std::lock_guard<std::mutex> l(c.lock);
+    if (!c.only) return all;
+    std::vector<const webrtc::Network*> out;
+    for (const webrtc::Network* n : all) {
+      for (const auto& ip : n->GetIPs()) {
+        // InterfaceAddress adds its flags to the text, so the plain address is asked.
+        const webrtc::IPAddress& plain = ip;
+        if (c.addresses.find("," + plain.webrtc::IPAddress::ToString() + ",") !=
+            std::string::npos) {
+          out.push_back(n);
+          break;
+        }
+      }
+    }
+    return out;
+  }
+  // These would be sockets the system may send any way it likes.
+  std::vector<const webrtc::Network*> GetAnyAddressNetworks() override {
+    {
+      ChosenInterface& c = Chosen();
+      std::lock_guard<std::mutex> l(c.lock);
+      if (c.only) return {};
+    }
+    return webrtc::BasicNetworkManager::GetAnyAddressNetworks();
+  }
+  // A socket bound by the function below has no address of its own yet, and WebRTC then offers this
+  // one to the others. The system's answer would be another interface's.
+  bool GetDefaultLocalAddress(int family,
+                              webrtc::IPAddress* address) const override {
+    {
+      ChosenInterface& c = Chosen();
+      std::lock_guard<std::mutex> l(c.lock);
+      if (c.only) {
+        size_t from = 1;
+        for (size_t to; (to = c.addresses.find(',', from)) != std::string::npos;
+             from = to + 1) {
+          webrtc::IPAddress ip;
+          if (webrtc::IPFromString(c.addresses.substr(from, to - from), &ip) &&
+              ip.family() == family && !webrtc::IPIsLinkLocal(ip)) {
+            *address = ip;
+            return true;
+          }
+        }
+        return false;
+      }
+    }
+    return webrtc::BasicNetworkManager::GetDefaultLocalAddress(family, address);
+  }
+  EnumerationPermission enumeration_permission() const override {
+    {
+      ChosenInterface& c = Chosen();
+      std::lock_guard<std::mutex> l(c.lock);
+      if (c.only) return ENUMERATION_ALLOWED;
+    }
+    return webrtc::BasicNetworkManager::enumeration_permission();
+  }
+#if defined(__linux__)
+  // An address alone doesn't decide the way out on Linux and Android.
+  webrtc::NetworkBindingResult BindSocketToNetwork(
+      int fd, const webrtc::IPAddress& address) override {
+    ChosenInterface& c = Chosen();
+    std::lock_guard<std::mutex> l(c.lock);
+    if (!c.only) return webrtc::NetworkBindingResult::NOT_IMPLEMENTED;
+#if defined(__ANDROID__)
+    bool ok = android_setsocknetwork(static_cast<net_handle_t>(c.android), fd) == 0;
+#else
+    bool ok = setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, c.name.c_str(),
+                         static_cast<socklen_t>(c.name.size())) == 0;
+#endif
+    if (ok) return webrtc::NetworkBindingResult::SUCCESS;
+    RTC_LOG(LS_ERROR) << "Rusty Lobby: the chosen interface can't be used";
+    // WebRTC would go on without it. With this in the socket's place, it can't.
+    int nowhere = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (nowhere >= 0) {
+      dup2(nowhere, fd);
+      close(nowhere);
+    }
+    return webrtc::NetworkBindingResult::FAILURE;
+  }
+#endif
+};
+
 class CaptureFilter : public webrtc::CustomProcessing {
  public:
   void Initialize(int sample_rate_hz, int num_channels) override {
@@ -254,6 +379,16 @@ PeerConnectionFactory::PeerConnectionFactory(
   audio_processing->SetCapturePostProcessing(std::make_unique<CaptureFilter>());
   dependencies.audio_processing_builder = std::move(audio_processing);
 
+  // Rusty Lobby: see LobbyNetworks. It lives as long as the threads it's used from.
+  webrtc::Thread* net = rtc_runtime_->network_thread();
+  net->BlockingCall([&] {
+    auto networks = std::make_unique<LobbyNetworks>(env_, net->socketserver());
+#if defined(__linux__)
+    net->socketserver()->set_network_binder(networks.get());
+#endif
+    dependencies.network_manager = std::move(networks);
+  });
+
   webrtc::EnableMedia(dependencies);
   peer_factory_ =
       webrtc::CreateModularPeerConnectionFactory(std::move(dependencies));
@@ -267,6 +402,11 @@ PeerConnectionFactory::PeerConnectionFactory(
 PeerConnectionFactory::~PeerConnectionFactory() {
   RTC_LOG(LS_VERBOSE) << "PeerConnectionFactory::~PeerConnectionFactory()";
 
+#if defined(__linux__)
+  // Rusty Lobby: the manager goes away with the factory.
+  webrtc::Thread* net = rtc_runtime_->network_thread();
+  net->BlockingCall([&] { net->socketserver()->set_network_binder(nullptr); });
+#endif
   peer_factory_ = nullptr;
   audio_device_ = nullptr;
   rtc_runtime_->worker_thread()->BlockingCall(

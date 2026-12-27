@@ -20,6 +20,15 @@ use rest::seg;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedSender;
 
+static RT: std::sync::OnceLock<tokio::runtime::Handle> = std::sync::OnceLock::new();
+
+/// Where background work runs. The app says so once, before anything else here.
+pub fn use_runtime(h: tokio::runtime::Handle) { let _ = RT.set(h); }
+
+pub(crate) fn runtime() -> &'static tokio::runtime::Handle {
+    RT.get_or_init(|| tokio::runtime::Handle::try_current().expect("use_runtime comes first"))
+}
+
 /// The time now, as both networks write it.
 pub(crate) fn iso_now() -> String { chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true) }
 
@@ -85,7 +94,8 @@ pub enum Client {
 use Client::{Fluxer as F, Stoat as S};
 
 impl Client {
-    pub async fn connect(net: Net, http: reqwest::Client, origin: Option<&str>, token: String, events: UnboundedSender<Event>) -> Result<Client> {
+    pub async fn connect(net: Net, origin: Option<&str>, token: String, events: UnboundedSender<Event>) -> Result<Client> {
+        let http = rest::http_client(&rest::tag(&token));
         Ok(match net {
             Net::Fluxer => F(fluxer::Fluxer::start(http.clone(), fluxer::discover(&http, origin).await?, token, events)?),
             Net::Stoat => S(stoat::Stoat::start(http.clone(), stoat::discover(&http, origin).await?, token, events)?),

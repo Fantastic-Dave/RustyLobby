@@ -37,19 +37,27 @@ impl From<reqwest::Error> for ApiError {
     fn from(e: reqwest::Error) -> Self {
         // `without_url`: addresses can hold tokens (webhooks, uploads) and end up in logs.
         let e = e.without_url();
-        ApiError::local(if e.is_timeout() { "The server took too long to answer".into() } else if e.is_connect() { "Can't reach the server".into() } else { e.to_string() })
+        let why = rl_net::problem();
+        ApiError::local(if e.is_connect() && !why.is_empty() { why } else if e.is_timeout() { "The server took too long to answer".into() } else if e.is_connect() { "Can't reach the server".into() } else { e.to_string() })
     }
 }
 
-pub type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+pub type Socket = tokio_tungstenite::WebSocketStream<rl_net::Stream>;
 
 /// Opens a live connection. `base` is what the server published, which usually has no path. That needs
 /// at least a `/`, or the request is malformed and every real server turns it down.
-pub async fn socket(base: &str, query: &str) -> std::result::Result<Socket, Box<dyn std::error::Error + Send + Sync>> {
+pub async fn socket(base: &str, query: &str, tag: &str) -> std::result::Result<Socket, Box<dyn std::error::Error + Send + Sync>> {
     use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue, Error};
-    let mut r = socket_url(base, query)?.as_str().into_client_request()?;
+    let u = socket_url(base, query)?;
+    let mut r = u.as_str().into_client_request()?;
     r.headers_mut().insert("User-Agent", HeaderValue::from_static(AGENT));
-    match tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::connect_async(r)).await {
+    let host = u.host_str().ok_or("no server in the address")?;
+    let open = async {
+        let mut s = rl_net::connect(host, u.port_or_known_default().unwrap_or(443), tag).await?;
+        if u.scheme() == "wss" { s = rl_net::tls::wrap(s, host, None).await? }
+        tokio_tungstenite::client_async(r, s).await
+    };
+    match tokio::time::timeout(Duration::from_secs(60), open).await {
         Ok(Ok((s, _))) => Ok(s),
         Ok(Err(Error::Http(r))) => Err(format!("the server refused the connection ({})", r.status().as_u16()).into()),
         Ok(Err(e)) => Err(e.into()),
@@ -92,10 +100,18 @@ pub struct Rest {
     pub(crate) headers: HeaderMap,
 }
 
+/// Tells accounts apart without giving anything away.
+pub fn tag(token: &str) -> String {
+    use sha2::Digest;
+    hex::encode(&sha2::Sha256::digest(format!("route {token}"))[..8])
+}
+
 /// For signed-in requests. Never follows a redirect to another server: Stoat's token travels in a
 /// header of its own, which would be handed to wherever the redirect points.
-pub fn http_client() -> reqwest::Client {
-    build(reqwest::redirect::Policy::custom(|a| {
+///
+/// `tag` names the account, which keeps accounts apart on Tor.
+pub fn http_client(tag: &str) -> reqwest::Client {
+    build(tag, reqwest::redirect::Policy::custom(|a| {
         let same = a.previous().last().is_some_and(|p| p.origin() == a.url().origin());
         if same && a.previous().len() < 5 { a.follow() } else { a.stop() }
     }))
@@ -103,15 +119,24 @@ pub fn http_client() -> reqwest::Client {
 
 /// For pictures. Carries no credentials.
 pub fn media_client() -> reqwest::Client {
-    build(reqwest::redirect::Policy::custom(|a| if a.previous().len() < 4 && a.url().scheme() == "https" { a.follow() } else { a.stop() }))
+    build("pictures", reqwest::redirect::Policy::custom(|a| if a.previous().len() < 4 && a.url().scheme() == "https" { a.follow() } else { a.stop() }))
 }
 
-fn build(redirect: reqwest::redirect::Policy) -> reqwest::Client {
-    reqwest::Client::builder()
+/// Made for the route there is now, so a new route needs new clients.
+fn build(tag: &str, redirect: reqwest::redirect::Policy) -> reqwest::Client {
+    // Left to itself, the library would read the system's proxy settings behind our back.
+    let mut b = reqwest::Client::builder().no_proxy();
+    if !rl_net::route().is_plain() {
+        // Through our own door on this device, which leads to the proxy or the chosen interface.
+        let p = rl_net::gate(crate::runtime()).ok().and_then(|(at, pass)| reqwest::Proxy::all(format!("socks5h://{at}")).ok().map(|p| p.basic_auth(tag, &pass)));
+        // Without that door there's no way out at all, rather than an open one.
+        b = b.proxy(p.unwrap_or_else(|| reqwest::Proxy::all("http://0.0.0.0:1").expect("a fixed address")));
+    }
+    b
         .redirect(redirect)
         .referer(false)
         .user_agent(AGENT)
-        .connect_timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(if rl_net::route().is_plain() { 15 } else { 50 }))
         .timeout(Duration::from_secs(120))
         .build()
         .expect("TLS setup")
@@ -228,7 +253,7 @@ mod tests {
             let _ = s.read(&mut [0; 4096]).await;
             let _ = s.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{pb}/steal\r\nContent-Length: 0\r\n\r\n").as_bytes()).await;
         });
-        let r = Rest::new(http_client(), &format!("http://127.0.0.1:{pa}"), &[("X-Session-Token", "secret")]).unwrap();
+        let r = Rest::new(http_client("t"), &format!("http://127.0.0.1:{pa}"), &[("X-Session-Token", "secret")]).unwrap();
         assert!(r.get("/x").await.is_err());
         assert!(tokio::time::timeout(Duration::from_millis(300), b.accept()).await.is_err(), "the other server was contacted");
     }
@@ -248,15 +273,16 @@ mod tests {
     #[ignore]
     async fn real_servers_answer() {
         use futures_util::StreamExt;
-        let http = http_client();
+        rl_net::set_route(rl_net::Route::system());
+        let http = http_client("t");
         let f = crate::fluxer::discover(&http, None).await.expect("Fluxer's address");
         println!("{f:?}");
-        let mut s = socket(&f.gateway, "v=1&encoding=json").await.expect("Fluxer's live connection");
+        let mut s = socket(&f.gateway, "v=1&encoding=json", "t").await.expect("Fluxer's live connection");
         let hello = tokio::time::timeout(Duration::from_secs(15), s.next()).await.expect("in time").expect("a message").expect("readable").into_text().unwrap();
         println!("{hello}");
         assert_eq!(serde_json::from_str::<Value>(&hello).unwrap()["op"], 10);
         let t = crate::stoat::discover(&http, None).await.expect("Stoat's address");
         println!("{t:?}");
-        socket(&t.ws, "version=1&format=json").await.expect("Stoat's live connection");
+        socket(&t.ws, "version=1&format=json", "t").await.expect("Stoat's live connection");
     }
 }

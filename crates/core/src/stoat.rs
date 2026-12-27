@@ -665,7 +665,7 @@ async fn socket(url: String, token: String, p: Parse, mut cmds: UnboundedReceive
 
 /// `true` when the account is finished with, `false` to reconnect.
 async fn session(url: &str, token: &str, m: &mut Mirror, cmds: &mut UnboundedReceiver<Value>, events: &UnboundedSender<Event>, got_ready: &mut bool) -> std::result::Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    let sock = crate::rest::socket(url, &format!("version=1&format=json&{READY}")).await?;
+    let sock = crate::rest::socket(url, &format!("version=1&format=json&{READY}"), &crate::rest::tag(token)).await?;
     let (mut tx, mut rx) = sock.split();
     // In a message, not the address, so the token stays out of server logs.
     tx.send(Ws::text(json!({"type": "Authenticate", "token": token}).to_string())).await?;

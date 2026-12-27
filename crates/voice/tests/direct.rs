@@ -95,3 +95,35 @@ async fn rubbish_is_ignored() {
     p[0].voice.watch("b", Feed::Screen, true);
     until(&mut p[0], "screen", |e| matches!(e, Event::Frame(..)).then_some(())).await;
 }
+
+/// Every address a call would offer, with a route set. Needs a second interface, named in RL_SECOND.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn a_call_keeps_to_the_chosen_interface() {
+    let second = std::env::var("RL_SECOND").expect("RL_SECOND");
+    let offered = |name: &str| {
+        rl_net::set_route(rl_net::Route { interface: name.into(), ..Default::default() });
+        async {
+            let (v, mut rx) = Voice::direct(Direct { connection: "ca".into(), stun: vec![] }, Options { devices: false, ..Default::default() });
+            v.roster(vec![("cb".into(), "b".into())]);
+            let mut ips = std::collections::BTreeSet::new();
+            let _ = timeout(Duration::from_secs(4), async { while let Some(e) = rx.recv().await { if let Event::Signal { data, .. } = e {
+                for c in data.to_string().split("candidate:").skip(1) { ips.insert(c.split(' ').nth(4).unwrap_or_default().to_string()); }
+            } } }).await;
+            v.leave();
+            ips
+        }
+    };
+    let own = |n: &str| rl_net::interfaces().into_iter().find(|i| i.name == n).unwrap().ips.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+    let all = offered("").await;
+    assert!(own(&second).iter().any(|i| all.contains(i)) && all.len() > 1, "both should be offered with nothing chosen: {all:?}");
+    let only = offered(&second).await;
+    assert!(!only.is_empty() && only.iter().all(|i| own(&second).contains(i)), "{only:?}");
+    // Not there, or behind a proxy: no call at all.
+    for r in [rl_net::Route { interface: "gone0".into(), ..Default::default() }, rl_net::Route { proxy: Some(Default::default()), ..Default::default() }] {
+        rl_net::set_route(r);
+        let (_v, mut rx) = Voice::direct(Direct { connection: "ca".into(), stun: vec![] }, Options { devices: false, ..Default::default() });
+        assert!(matches!(rx.recv().await, Some(Event::Ended(Some(_)))));
+    }
+    rl_net::set_route(Default::default());
+}
