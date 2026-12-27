@@ -1,0 +1,8 @@
+# Each line needs a reason and a way out. Anything not listed still fails the build.
+[advisories]
+ignore = [
+    # zbus, Linux only: another program on the same desktop session could stop notifications or the keyring
+    # from answering. No data is exposed. Fixed in 6.9.0, which notify-rust already uses here. The older
+    # copies come from Slint and keyring 3. Remove this once both have moved to zbus 6.9 or later.
+    "RUSTSEC-2026-0724",
+]
