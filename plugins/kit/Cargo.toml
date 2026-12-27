@@ -1,0 +1,12 @@
+[package]
+name = "rl-plugin-kit"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Write a Rusty Lobby plugin in Rust"
+
+[dependencies]
+rl-plugin-api = { path = "../api" }
+serde = "1"
+serde_json = "1"
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }

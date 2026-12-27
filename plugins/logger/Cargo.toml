@@ -1,0 +1,13 @@
+[package]
+name = "logger"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Keeps chat logs for Rusty Lobby"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rl-plugin-kit = { path = "../kit" }
+serde_json = "1"

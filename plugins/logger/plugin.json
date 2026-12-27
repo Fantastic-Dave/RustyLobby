@@ -1,0 +1,26 @@
+{
+  "api": 1,
+  "id": "chat-log",
+  "name": "Chat log",
+  "version": "1.0.0",
+  "author": "Rusty Lobby",
+  "about": "Keeps what's said in plain files on this device, so you can read and search it later. Nothing is sent anywhere.",
+  "permissions": { "messages": true, "files": true },
+  "settings": [
+    { "id": "what", "label": "What to log", "kind": "choice", "choices": ["Everything", "Private messages", "Only chats I pick"], "default": "Everything", "note": "Any chat can be turned on or off from its own menu." },
+    { "id": "files", "label": "A new file", "kind": "choice", "choices": ["Every month", "Every day", "Never"], "default": "Every month" },
+    { "id": "format", "label": "Format", "kind": "choice", "choices": ["Text", "JSON lines"], "default": "Text", "note": "JSON lines is easier for other programs to read." },
+    { "id": "happenings", "label": "Log joins, leaves and other events", "kind": "toggle", "default": "" },
+    { "id": "changes", "label": "Log edits and deletions", "kind": "toggle", "default": "1" },
+    { "id": "save", "label": "Save to disk", "kind": "choice", "choices": ["Every 10 minutes", "Every minute", "Every hour"], "default": "Every 10 minutes", "note": "Until then it's kept in memory, which wears the drive less. A crash loses what wasn't saved yet." },
+    { "id": "keep", "label": "Delete old logs", "kind": "choice", "choices": ["Never", "After a month", "After 3 months", "After a year"], "default": "Never" }
+  ],
+  "menus": [
+    { "id": "read", "label": "Read the log", "at": "channel" },
+    { "id": "find", "label": "Search the log", "at": "channel", "form": [ { "id": "words", "label": "Words", "required": true } ] },
+    { "id": "toggle", "label": "Log this chat, or stop", "at": "channel" },
+    { "id": "find_all", "label": "Search all logs", "at": "plugin", "form": [ { "id": "words", "label": "Words", "required": true } ] },
+    { "id": "browse", "label": "All logs", "at": "plugin" },
+    { "id": "wipe", "label": "Delete all logs", "at": "plugin", "danger": true, "note": "Every log on this device is deleted for good." }
+  ]
+}

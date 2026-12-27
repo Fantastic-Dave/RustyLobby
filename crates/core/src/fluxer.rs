@@ -350,6 +350,7 @@ impl Parse {
             }
         });
         Message {
+            spans: vec![],
             id: s(&v["id"]),
             channel: s(&v["channel_id"]),
             author_name: hook.then(|| s(&a["username"])),

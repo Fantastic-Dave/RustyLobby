@@ -1,23 +1,58 @@
 //! One data model shared by both networks. Backends translate into it, the UI only reads it.
 
+use crate::plugin::api::{Answer, Can, Seat, Span};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub type Id = String;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Net {
     Fluxer,
     Stoat,
+    /// Added by the plugin with this id.
+    Plugin(&'static str),
+}
+
+/// There are only ever a handful of these, and they live as long as the app.
+fn keep(s: &str) -> &'static str {
+    static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(vec![]);
+    let mut k = KEPT.lock().unwrap();
+    if let Some(x) = k.iter().find(|x| **x == s) { return x }
+    let n: &'static str = Box::leak(s.to_string().into_boxed_str());
+    k.push(n);
+    n
 }
 
 impl Net {
+    pub fn plugin(id: &str) -> Net { Net::Plugin(keep(id)) }
+
     pub fn label(self) -> &'static str {
         match self {
             Net::Fluxer => "Fluxer",
             Net::Stoat => "Stoat",
+            Net::Plugin(id) => crate::plugin::get(id).map_or(id, |p| keep(&p.manifest.name)),
         }
+    }
+    /// The letters and colour of the badge on its servers.
+    pub fn badge(self) -> (String, u32) {
+        match self {
+            Net::Fluxer => ("F".into(), 0x3f6fd8),
+            Net::Stoat => ("S".into(), 0xb7410e),
+            Net::Plugin(id) => { let n = crate::plugin::network(id).unwrap_or_default(); (if n.tag.is_empty() { "?".into() } else { n.tag }, u32::from_str_radix(n.colour.trim_start_matches('#'), 16).ok().filter(|c| *c <= 0xff_ffff).unwrap_or(0x5a5f6b)) }
+        }
+    }
+}
+
+impl Serialize for Net {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self { Net::Fluxer => s.serialize_str("fluxer"), Net::Stoat => s.serialize_str("stoat"), Net::Plugin(id) => s.serialize_str(&format!("plugin:{id}")) }
+    }
+}
+impl<'de> Deserialize<'de> for Net {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        match s.as_str() { "fluxer" => Ok(Net::Fluxer), "stoat" => Ok(Net::Stoat), x => x.strip_prefix("plugin:").map(Net::plugin).ok_or_else(|| serde::de::Error::custom("unknown network")) }
     }
 }
 
@@ -223,6 +258,8 @@ pub struct Message {
     pub author_name: Option<String>,
     pub author_avatar: Option<String>,
     pub content: String,
+    /// The same text with its looks, when they came apart from it.
+    pub spans: Vec<Span>,
     /// Unix milliseconds.
     pub time: i64,
     pub edited: bool,
@@ -319,6 +356,17 @@ pub enum Event {
     /// From another connection in a direct call.
     VoiceSignal { from: String, user: Id, data: serde_json::Value },
     Ring { channel: Id, from: Id, ringing: bool },
+    /// Who is in a channel, on networks where that differs between a server's channels.
+    Seats { channel: Id, seats: Vec<Seat>, all: bool },
+    SeatGone { channel: Id, user: Id },
+    Rewrite { channel: Id, id: Id, text: String, spans: Vec<Span> },
+    /// What this account's network can do right now.
+    Can(Vec<Can>),
+    /// Something a plugin wants the person to see.
+    Show(Answer),
+    Notify { title: String, text: String },
+    /// The account's sign-in changed and has to be saved.
+    Account(String),
 }
 
 /// Local copy of one account's world, kept current by [`State::apply`].
@@ -337,6 +385,9 @@ pub struct State {
     pub voice: HashMap<(Id, String), VoiceState>,
     pub typing: HashMap<Id, HashMap<Id, i64>>,
     pub ringing: HashMap<Id, Id>,
+    pub seats: HashMap<Id, HashMap<Id, Seat>>,
+    /// Set by a plugin that knows better than its description.
+    pub can: Option<Vec<Can>>,
 }
 
 /// Orders Fluxer snowflakes (decimal, varying length) and Stoat ULIDs (fixed length) correctly.
@@ -438,11 +489,14 @@ impl State {
                     s.member_count = s.member_count.saturating_sub(1);
                 }
             }
-            Event::Channel(c) => {
+            Event::Channel(mut c) => {
+                // Not every update repeats it.
+                if c.last_message.is_none() { c.last_message = self.channels.get(&c.id).and_then(|o| o.last_message.clone()) }
                 self.channels.insert(c.id.clone(), c);
             }
             Event::ChannelGone(id) => {
                 self.channels.remove(&id);
+                self.seats.remove(&id);
                 self.messages.remove(&id);
                 self.voice.retain(|_, v| v.channel != id);
             }
@@ -578,6 +632,17 @@ impl State {
                     self.ringing.remove(&channel);
                 }
             }
+            Event::Seats { channel, seats, all } => {
+                let l = self.seats.entry(channel).or_default();
+                if all { l.clear() }
+                l.extend(seats.into_iter().map(|s| (s.user.clone(), s)));
+            }
+            Event::SeatGone { channel, user } => { if let Some(l) = self.seats.get_mut(&channel) { l.remove(&user); } }
+            Event::Rewrite { channel, id, text, spans } => {
+                if let Some(m) = self.msg_mut(&channel, &id) { m.content = text; m.spans = spans; m.edited = true }
+            }
+            Event::Can(c) => self.can = Some(c),
+            Event::Show(_) | Event::Notify { .. } | Event::Account(_) => {}
             Event::VoiceGrant(_) | Event::VoiceRefused(_) | Event::VoiceDirectOnly | Event::VoiceSignal { .. } => {}
         }
     }

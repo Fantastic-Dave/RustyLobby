@@ -1,0 +1,9 @@
+[package]
+name = "rl-plugin-api"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "What Rusty Lobby and its plugins say to each other"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

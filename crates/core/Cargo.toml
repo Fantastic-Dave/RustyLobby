@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 rl-net = { path = "../net" }
+rl-plugin-api = { path = "../../plugins/api" }
+wasmi = { version = "2", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs"] }
@@ -24,4 +26,5 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 log = "0.4"
 
 [dev-dependencies]
+wat = "1"
 tokio = { version = "1", features = ["full"] }

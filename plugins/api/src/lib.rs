@@ -1,0 +1,398 @@
+//! Everything that passes between Rusty Lobby and a plugin, as JSON. A plugin is told things with
+//! [`In`] and asks for things with [`Op`]. New fields always have a default, so old plugins keep working.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Goes up only when old plugins would stop working.
+pub const API: u32 = 1;
+
+pub type Values = BTreeMap<String, String>;
+
+// ---------------------------------------------------------------- the manifest
+
+/// `plugin.json`, kept inside the plugin's own file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Manifest {
+    pub api: u32,
+    /// Lower-case letters, digits and dashes.
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub about: String,
+    pub permissions: Permissions,
+    /// Present when the plugin adds a network people can sign in to.
+    pub network: Option<Network>,
+    pub settings: Vec<Field>,
+    pub menus: Vec<Menu>,
+}
+
+/// Shown to the person before the plugin runs. Anything not asked for here is refused.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Permissions {
+    /// `host:port`, or `account` for the one server named in the account's `server` field.
+    pub connect: Vec<String>,
+    /// Sees every message that arrives or is sent, on every network.
+    pub messages: bool,
+    /// Keeps files in a folder of its own.
+    pub files: bool,
+    pub notify: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Network {
+    /// One or two letters for the badge on its servers.
+    pub tag: String,
+    /// The badge's colour, `#rrggbb`.
+    pub colour: String,
+    pub about: String,
+    /// What signing in asks for.
+    pub fields: Vec<Field>,
+    /// What this network can do, from [`Can`]. Everything else is left out of the menus.
+    pub can: Vec<Can>,
+    /// `/` commands offered while typing.
+    pub commands: Vec<Command>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Can {
+    Reply, React, Edit, Delete, Typing, Search, Dm, Topic, Kick, Ban, Block, Friend, Profile, Status, Nick, Join, Leave, LeaveChannel,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Command {
+    pub name: String,
+    pub args: String,
+    pub about: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    #[default]
+    Text,
+    /// Hidden while typing. An account's fields are all stored encrypted, whatever their kind.
+    Secret,
+    /// `1` or empty.
+    Toggle,
+    /// One of `choices`.
+    Choice,
+    /// Free text, with `choices` as suggestions.
+    Suggest,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Field {
+    pub id: String,
+    pub label: String,
+    pub note: String,
+    pub hint: String,
+    pub kind: FieldKind,
+    pub choices: Vec<String>,
+    pub default: String,
+    pub required: bool,
+    /// Kept out of the way until someone asks for more options.
+    pub advanced: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// The plugin's own page.
+    #[default]
+    Plugin,
+    Server,
+    Channel,
+    User,
+    Message,
+}
+
+/// An entry the plugin adds to a menu. A network plugin's entries show on its own network, and a
+/// plugin that sees messages has them everywhere.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Menu {
+    pub id: String,
+    pub label: String,
+    pub at: Place,
+    pub danger: bool,
+    pub note: String,
+    /// Asked for first.
+    pub form: Vec<Field>,
+}
+
+// ---------------------------------------------------------------- the world
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Presence { Online, Idle, Busy, #[default] Offline }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct User {
+    pub id: String,
+    pub name: String,
+    pub presence: Presence,
+    pub status: String,
+    pub bot: bool,
+    pub friend: bool,
+    pub blocked: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Server { pub id: String, pub name: String, pub about: String }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelKind { #[default] Text, Dm, Group, Category }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Channel {
+    pub id: String,
+    pub server: Option<String>,
+    pub kind: ChannelKind,
+    pub name: String,
+    pub topic: String,
+    pub parent: Option<String>,
+    pub position: i64,
+    /// Who a private channel is with.
+    pub people: Vec<String>,
+}
+
+/// Someone in a channel. Higher ranks are listed first, under their group's name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Seat { pub user: String, pub rank: i64, pub group: String }
+
+/// A stretch of text that looks the same throughout. Links are found by the app.
+#[derive(Clone, Debug, Default, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Span {
+    #[serde(rename = "s")] pub text: String,
+    #[serde(rename = "b", skip_serializing_if = "no")] pub bold: bool,
+    #[serde(rename = "i", skip_serializing_if = "no")] pub italic: bool,
+    #[serde(rename = "u", skip_serializing_if = "no")] pub underline: bool,
+    #[serde(rename = "x", skip_serializing_if = "no")] pub strike: bool,
+    #[serde(rename = "m", skip_serializing_if = "no")] pub mono: bool,
+    /// `#rrggbb`. The app changes it when it couldn't be read on the theme.
+    #[serde(rename = "c", skip_serializing_if = "Option::is_none")] pub colour: Option<String>,
+}
+fn no(b: &bool) -> bool { !b }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Message {
+    /// Later messages need later IDs. The kit's `ids` makes them.
+    pub id: String,
+    pub channel: String,
+    pub author: String,
+    /// Shown when the author isn't a user the app was told about.
+    pub author_name: Option<String>,
+    pub text: String,
+    /// The same text with its looks. Empty when it has none.
+    pub spans: Vec<Span>,
+    /// Unix milliseconds.
+    pub time: i64,
+    /// A line about what happened, such as someone joining, rather than something said.
+    pub system: bool,
+    pub edited: bool,
+    pub reply_to: Option<String>,
+    pub mentions_me: bool,
+    pub reactions: Vec<Reaction>,
+    /// From [`Req::Send`], so the app knows which of its messages this is.
+    pub nonce: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reaction { pub emoji: String, pub count: u32, pub me: bool }
+
+// ---------------------------------------------------------------- app to plugin
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum In {
+    /// First of all. `account` holds the sign-in fields when this copy runs one account.
+    Start { settings: Values, account: Option<Values> },
+    Settings { settings: Values },
+    /// A timer set with [`Op::Timer`] ran out.
+    Timer { id: u32 },
+    Opened { conn: u32 },
+    /// Base64, because networks don't promise to send text.
+    Data { conn: u32, data: String },
+    Closed { conn: u32, why: String },
+    /// Answer with [`Op::Answer`], now or later.
+    Ask { id: u64, req: Req },
+    /// For plugins with the `messages` permission.
+    Seen { what: Box<Seen> },
+    /// The person signs out, or the app closes. Nothing runs after this.
+    Stop { reason: String },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Seen {
+    pub kind: SeenKind,
+    /// Which account it came to, as `name on Network`.
+    pub account: String,
+    pub network: String,
+    /// Empty in a private conversation.
+    pub server: String,
+    pub channel: String,
+    pub channel_id: String,
+    pub private: bool,
+    pub id: String,
+    pub author: String,
+    pub text: String,
+    pub time: i64,
+    pub mine: bool,
+    pub system: bool,
+    /// Names and addresses of attached files.
+    pub files: Vec<(String, String)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeenKind { #[default] New, Edited, Deleted }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "r", rename_all = "snake_case")]
+pub enum Req {
+    /// Newest first page when `before` is empty. Answer with [`Answer::Page`].
+    History { channel: String, before: Option<String>, limit: u32 },
+    /// Answer with [`Answer::Sent`], or [`Answer::Done`] for something that leaves no message.
+    Send { channel: String, text: String, reply_to: Option<String>, nonce: String },
+    Edit { channel: String, id: String, text: String },
+    Delete { channel: String, id: String },
+    React { channel: String, id: String, emoji: String, on: bool },
+    Typing { channel: String },
+    Read { channel: String, id: String },
+    Search { channel: String, text: String },
+    /// Answer with [`Answer::Open`].
+    Dm { user: String },
+    CloseChannel { channel: String },
+    Join { name: String },
+    LeaveServer { server: String },
+    Topic { channel: String, topic: String },
+    Kick { server: String, channel: String, user: String, reason: String },
+    Ban { server: String, channel: String, user: String, reason: String },
+    Block { user: String, on: bool },
+    Friend { user: String, name: String, on: bool },
+    /// Answer with [`Answer::Text`].
+    Profile { user: String },
+    Status { presence: Presence, text: String },
+    Nick { name: String },
+    /// Something from [`Manifest::menus`].
+    Menu { id: String, target: Target, values: Values },
+}
+
+/// What a menu was opened on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Target {
+    pub account: String,
+    pub network: String,
+    pub server: String,
+    pub server_name: String,
+    pub channel: String,
+    pub channel_name: String,
+    pub user: String,
+    pub user_name: String,
+    pub message: String,
+}
+
+// ---------------------------------------------------------------- plugin to app
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "o", rename_all = "snake_case")]
+pub enum Op {
+    Answer { id: u64, ok: Option<Answer>, err: Option<String> },
+    /// Network plugins: what changed in the world.
+    Tell { events: Vec<Ev> },
+    /// Fires once. The same `id` replaces an earlier timer, and 0 ms cancels it.
+    Timer { id: u32, ms: u64 },
+    /// `pin`: accept exactly the certificate with this SHA-256 fingerprint.
+    Connect { conn: u32, host: String, port: u16, tls: bool, pin: String },
+    /// Base64.
+    Write { conn: u32, data: String },
+    Close { conn: u32 },
+    Log { text: String },
+    Notify { title: String, text: String },
+    /// Changes what is kept for this account, sign-in fields included. Stored encrypted.
+    SaveAccount { fields: Values },
+    /// Small things to remember, up to 256 KB in all. Not a place for secrets.
+    Put { key: String, value: String },
+    /// Collected in memory and written together now and then.
+    Append { file: String, text: String },
+    /// How often appended text goes to disk at the latest, 30 to 3600 seconds.
+    FlushEvery { secs: u32 },
+    DeleteFile { file: String },
+    // These give something back straight away.
+    Now,
+    Random { bytes: u32 },
+    Get { key: String },
+    /// Minutes to add to UTC for the person's own clock at `time`.
+    Offset { time: i64 },
+    Files,
+    /// The last `max` bytes of a file, from the start of a line.
+    Tail { file: String, max: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "a", rename_all = "snake_case")]
+pub enum Answer {
+    Done,
+    Sent { message: Box<Message> },
+    Page { messages: Vec<Message>, users: Vec<User>, end: bool },
+    Open { channel: String },
+    Toast { text: String },
+    /// A page of text to read.
+    Text { title: String, text: String },
+    /// A list to choose from.
+    Pick { title: String, items: Vec<Choice> },
+}
+
+/// Choosing it runs one of the plugin's menu entries again, with these values.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choice { pub label: String, pub menu: String, pub values: Values }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "e", rename_all = "snake_case")]
+pub enum Ev {
+    /// Connected and ready. `user` is who we are.
+    Online { user: User },
+    /// Shown next to the account's name until it's online again.
+    Offline { why: String },
+    /// The sign-in was refused, and trying again won't help.
+    SignedOut { why: String },
+    Users { users: Vec<User> },
+    Server { server: Server },
+    ServerGone { id: String },
+    Channel { channel: Channel },
+    ChannelGone { id: String },
+    /// Everyone in a channel, replacing what was known.
+    Seats { channel: String, seats: Vec<Seat> },
+    Seat { channel: String, seat: Seat },
+    SeatGone { channel: String, user: String },
+    Message { message: Box<Message> },
+    Edit { channel: String, id: String, text: String, spans: Vec<Span> },
+    Delete { channel: String, id: String },
+    React { channel: String, id: String, user: String, emoji: String, on: bool },
+    Typing { channel: String, user: String, on: bool },
+    Read { channel: String, id: String },
+    /// Replaces [`Network::can`] for this account.
+    Can { can: Vec<Can> },
+    Toast { text: String },
+    /// Something was answered later than its question, such as a list.
+    Show { answer: Answer },
+}

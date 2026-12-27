@@ -1,0 +1,172 @@
+//! Write a plugin by implementing [`Plugin`] and handing it to [`plugin!`]. See `docs/PLUGINS.md`.
+//!
+//! A plugin only runs while it's being told something, one thing at a time, and gets a few seconds for
+//! it. It has no clock, network or files of its own: everything goes through [`host`].
+
+pub use rl_plugin_api as api;
+pub use rl_plugin_api::*;
+
+pub trait Plugin {
+    fn start(settings: Values, account: Option<Values>) -> Self where Self: Sized;
+    fn settings(&mut self, _settings: Values) {}
+    fn timer(&mut self, _id: u32) {}
+    fn opened(&mut self, _conn: u32) {}
+    fn data(&mut self, _conn: u32, _data: Vec<u8>) {}
+    fn closed(&mut self, _conn: u32, _why: String) {}
+    /// Return `None` to answer later with [`host::answer`].
+    fn ask(&mut self, _id: u64, _req: Req) -> Option<Result<Answer, String>> { Some(Err("This plugin can't do that".into())) }
+    fn seen(&mut self, _what: Seen) {}
+    fn stop(&mut self, _reason: &str) {}
+}
+
+/// What a plugin may ask of the app. Anything its permissions don't cover does nothing.
+pub mod host {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+
+    #[cfg(target_arch = "wasm32")]
+    fn call(op: &Op) -> serde_json::Value {
+        #[link(wasm_import_module = "rusty_lobby")]
+        extern "C" {
+            /// Gives the length of the reply, which waits until `take` copies it.
+            fn call(ptr: *const u8, len: usize) -> usize;
+            fn take(ptr: *mut u8);
+        }
+        let q = serde_json::to_vec(op).unwrap_or_default();
+        // SAFETY: the app reads `q` before returning, and writes exactly the length it gave.
+        unsafe {
+            let n = call(q.as_ptr(), q.len());
+            if n == 0 { return serde_json::Value::Null }
+            let mut out = vec![0u8; n];
+            take(out.as_mut_ptr());
+            serde_json::from_slice(&out).unwrap_or_default()
+        }
+    }
+
+    /// Outside the app, tests see what a plugin asked for.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn call(op: &Op) -> serde_json::Value { test::call(op) }
+
+    pub fn answer(id: u64, r: Result<Answer, String>) { let (ok, err) = match r { Ok(a) => (Some(a), None), Err(e) => (None, Some(e)) }; call(&Op::Answer { id, ok, err }); }
+    pub fn tell(events: Vec<Ev>) { if !events.is_empty() { call(&Op::Tell { events }); } }
+    pub fn timer(id: u32, ms: u64) { call(&Op::Timer { id, ms }); }
+    pub fn connect(conn: u32, host: &str, port: u16, tls: bool, pin: &str) { call(&Op::Connect { conn, host: host.into(), port, tls, pin: pin.into() }); }
+    pub fn write(conn: u32, data: &[u8]) { call(&Op::Write { conn, data: B64.encode(data) }); }
+    pub fn close(conn: u32) { call(&Op::Close { conn }); }
+    pub fn log(text: &str) { call(&Op::Log { text: text.into() }); }
+    pub fn notify(title: &str, text: &str) { call(&Op::Notify { title: title.into(), text: text.into() }); }
+    pub fn save_account(fields: &Values) { call(&Op::SaveAccount { fields: fields.clone() }); }
+    pub fn put(key: &str, value: &str) { call(&Op::Put { key: key.into(), value: value.into() }); }
+    pub fn get(key: &str) -> String { call(&Op::Get { key: key.into() }).as_str().unwrap_or_default().into() }
+    pub fn append(file: &str, text: &str) { call(&Op::Append { file: file.into(), text: text.into() }); }
+    pub fn flush_every(secs: u32) { call(&Op::FlushEvery { secs }); }
+    pub fn delete_file(file: &str) { call(&Op::DeleteFile { file: file.into() }); }
+    /// Names and sizes.
+    pub fn files() -> Vec<(String, u64)> { serde_json::from_value(call(&Op::Files)).unwrap_or_default() }
+    pub fn tail(file: &str, max: u32) -> String { call(&Op::Tail { file: file.into(), max }).as_str().unwrap_or_default().into() }
+    /// Unix milliseconds.
+    pub fn now() -> i64 { call(&Op::Now).as_i64().unwrap_or_default() }
+    pub fn offset(time: i64) -> i64 { call(&Op::Offset { time }).as_i64().unwrap_or_default() }
+    pub fn random(bytes: u32) -> Vec<u8> { decode(call(&Op::Random { bytes }).as_str().unwrap_or_default()) }
+
+    pub(crate) fn decode(s: &str) -> Vec<u8> { B64.decode(s).unwrap_or_default() }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub mod test {
+        use super::*;
+        use std::cell::RefCell;
+        thread_local! {
+            static SAID: RefCell<Vec<Op>> = const { RefCell::new(vec![]) };
+            static CLOCK: RefCell<i64> = const { RefCell::new(1_700_000_000_000) };
+            static KEPT: RefCell<Values> = const { RefCell::new(Values::new()) };
+            static FILES: RefCell<Values> = const { RefCell::new(Values::new()) };
+        }
+        pub(super) fn call(op: &Op) -> serde_json::Value {
+            match op {
+                Op::Now => return CLOCK.with_borrow_mut(|c| { *c += 1; *c }).into(),
+                Op::Random { bytes } => return B64.encode(vec![7u8; *bytes as usize]).into(),
+                Op::Get { key } => return KEPT.with_borrow(|k| k.get(key).cloned()).unwrap_or_default().into(),
+                Op::Put { key, value } => KEPT.with_borrow_mut(|k| { k.insert(key.clone(), value.clone()); }),
+                Op::Offset { .. } => return 0.into(),
+                Op::Append { file, text } => FILES.with_borrow_mut(|f| f.entry(file.clone()).or_default().push_str(text)),
+                Op::DeleteFile { file } => FILES.with_borrow_mut(|f| { f.remove(file); }),
+                Op::Files => return serde_json::to_value(FILES.with_borrow(|f| f.iter().map(|(k, v)| (k.clone(), v.len() as u64)).collect::<Vec<_>>())).unwrap(),
+                Op::Tail { file, .. } => return FILES.with_borrow(|f| f.get(file).cloned()).unwrap_or_default().into(),
+                _ => {}
+            }
+            // Through JSON, as in the app, so a type that doesn't survive it shows up here.
+            let j = serde_json::to_string(op).unwrap();
+            SAID.with_borrow_mut(|s| s.push(serde_json::from_str(&j).unwrap()));
+            serde_json::Value::Null
+        }
+        /// Everything asked for since the last time.
+        pub fn said() -> Vec<Op> { SAID.with_borrow_mut(std::mem::take) }
+        pub fn events() -> Vec<Ev> { said().into_iter().flat_map(|o| if let Op::Tell { events } = o { events } else { vec![] }).collect() }
+        /// Text written to connections since the last time, one line each.
+        pub fn written() -> Vec<String> { said().into_iter().filter_map(|o| if let Op::Write { data, .. } = o { Some(String::from_utf8_lossy(&decode(&data)).into_owned()) } else { None }).collect::<String>().split("\r\n").filter(|l| !l.is_empty()).map(String::from).collect() }
+        pub fn files() -> Values { FILES.with_borrow(Clone::clone) }
+        pub fn set_clock(ms: i64) { CLOCK.with_borrow_mut(|c| *c = ms) }
+    }
+}
+
+/// Message IDs in the order the app needs: 13 digits of time, then 5 to tell apart what shares it.
+pub fn message_id(time: i64, n: u32) -> String { format!("{:013}{:05}", time.clamp(0, 9_999_999_999_999), n % 100_000) }
+
+/// Year, month, day, hour, minute and second of Unix milliseconds, in UTC. Add [`host::offset`] first for the person's own time.
+pub fn date(ms: i64) -> (i64, i64, i64, i64, i64, i64) {
+    let (day, s) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000) / 1000);
+    let z = day + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + (m <= 2) as i64, m, doy - (153 * mp + 2) / 5 + 1, s / 3600, s / 60 % 60, s % 60)
+}
+
+#[doc(hidden)]
+pub fn run<P: Plugin>(slot: &mut Option<P>, raw: &[u8]) {
+    let Ok(i) = serde_json::from_slice::<In>(raw) else { return host::log("a message from the app wasn't understood") };
+    if let In::Start { settings, account } = i { *slot = Some(P::start(settings, account)); return }
+    let Some(p) = slot else { return };
+    match i {
+        In::Start { .. } => {}
+        In::Settings { settings } => p.settings(settings),
+        In::Timer { id } => p.timer(id),
+        In::Opened { conn } => p.opened(conn),
+        In::Data { conn, data } => p.data(conn, host::decode(&data)),
+        In::Closed { conn, why } => p.closed(conn, why),
+        In::Ask { id, req } => if let Some(r) = p.ask(id, req) { host::answer(id, r) },
+        In::Seen { what } => p.seen(*what),
+        In::Stop { reason } => p.stop(&reason),
+    }
+}
+
+/// `plugin!(MyPlugin, "plugin.json")`: the type, and its manifest next to `Cargo.toml`.
+#[macro_export]
+macro_rules! plugin {
+    ($t:ty, $manifest:literal) => {
+        #[cfg(target_arch = "wasm32")]
+        const _: () = {
+            const RAW: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $manifest));
+            #[link_section = "rusty-lobby"]
+            #[used]
+            static MANIFEST: [u8; RAW.len()] = { let mut a = [0; RAW.len()]; let mut i = 0; while i < a.len() { a[i] = RAW[i]; i += 1 } a };
+
+            static mut SLOT: Option<$t> = None;
+
+            #[no_mangle]
+            extern "C" fn rl_alloc(n: usize) -> *mut u8 { Box::leak(vec![0u8; n].into_boxed_slice()).as_mut_ptr() }
+
+            #[no_mangle]
+            extern "C" fn rl_run(ptr: *mut u8, n: usize) {
+                // SAFETY: `ptr` came from `rl_alloc(n)` just before, and plugins have a single thread.
+                unsafe {
+                    let raw = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, n));
+                    $crate::run(&mut *std::ptr::addr_of_mut!(SLOT), &raw);
+                }
+            }
+        };
+    };
+}
