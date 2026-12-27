@@ -78,6 +78,8 @@ impl Plugin {
     }
     /// Where its files are.
     pub fn files(&self) -> PathBuf { self.folder.files() }
+    /// Speaks for a network that has everything the app can do.
+    pub fn full(&self) -> bool { self.manifest.network.as_ref().is_some_and(|n| n.full) }
     pub fn flush(&self) { self.folder.flush() }
 
     fn module(&self) -> Result<wasmi::Module, String> {
@@ -89,10 +91,13 @@ impl Plugin {
 pub fn explain(m: &Manifest) -> Vec<(String, bool)> {
     let p = &m.permissions;
     let mut v = vec![];
-    let away = !p.connect.is_empty();
+    let away = !p.connect.is_empty() || !p.web.is_empty();
     if p.messages { v.push(("Read every message you send and receive, on every network, private ones too".to_string(), true)) }
     if p.messages && away { v.push(("It can read your messages and also connect to the internet, so it could send them somewhere".into(), true)) }
     let hosts: Vec<&str> = p.connect.iter().filter(|c| *c != "account").map(String::as_str).collect();
+    if p.web.iter().any(|c| c == "account") { v.push(("Connect to the server you enter when you sign in to it, and the ones that server names".into(), false)) }
+    let web: Vec<&str> = p.web.iter().filter(|c| *c != "account").map(|c| c.trim_start_matches("*.")).collect();
+    if !web.is_empty() { v.push((format!("Connect to {}", web.join(", ")), p.messages)) }
     if p.connect.iter().any(|c| c == "account") { v.push(("Connect to the server you enter when you sign in to it, and no other".into(), false)) }
     if !hosts.is_empty() { v.push((format!("Connect to {}", hosts.join(", ")), p.messages)) }
     if p.files { v.push(("Keep files in a folder of its own".into(), false)) }

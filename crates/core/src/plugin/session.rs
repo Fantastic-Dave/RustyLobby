@@ -13,6 +13,8 @@ pub struct Inner {
     wake: Mutex<Sender<Wake>>,
     waiting: Mutex<Waiting>,
     next: AtomicU64,
+    /// Waiting to be sent. The plugin only gets their names.
+    pub files: Mutex<HashMap<u32, crate::FilePart>>,
     done: Arc<AtomicBool>,
 }
 
@@ -32,13 +34,12 @@ struct Guard(Arc<Inner>);
 impl Drop for Guard { fn drop(&mut self) { self.0.stop("Signed out") } }
 
 impl Session {
-    /// `account`: the sign-in fields as JSON, or `None` for the copy that watches messages.
-    pub fn start(id: &str, account: Option<&str>, events: UnboundedSender<Event>) -> Result<Session> {
+    /// `account`: the sign-in fields, or `None` for the copy that watches messages.
+    pub fn start(id: &str, account: Option<Values>, events: UnboundedSender<Event>) -> Result<Session> {
         let plugin = super::get(id).ok_or_else(|| ApiError::local("This account's plugin is turned off. Turn it on in Settings, Plugins."))?;
-        let account: Option<Values> = account.map(serde_json::from_str).transpose().map_err(|_| ApiError::local("The saved sign-in is damaged"))?;
         let (wake, rx) = std::sync::mpsc::channel();
         let done = Arc::new(AtomicBool::new(false));
-        let inner = Arc::new(Inner { plugin: plugin.clone(), wake: Mutex::new(wake.clone()), waiting: Mutex::default(), next: AtomicU64::new(1), done: done.clone() });
+        let inner = Arc::new(Inner { plugin: plugin.clone(), wake: Mutex::new(wake.clone()), waiting: Mutex::default(), next: AtomicU64::new(1), files: Mutex::default(), done: done.clone() });
         plugin.running.lock().unwrap().push(Arc::downgrade(&inner));
         let s = Setup { plugin, session: Arc::downgrade(&inner), account, events, wake };
         crate::runtime();
@@ -54,6 +55,22 @@ impl Session {
     pub fn plugin(&self) -> &Arc<Plugin> { &self.0.0.plugin }
     pub fn seen(&self, what: Seen) { self.0.0.tell(In::Seen { what: Box::new(what) }) }
 
+    /// Keeps files for the request that will send them.
+    pub fn hold(&self, l: Vec<crate::FilePart>) -> Vec<full::File> {
+        let mut held = self.0.0.files.lock().unwrap();
+        l.into_iter().map(|f| {
+            let id = self.0.0.next.fetch_add(1, Ordering::Relaxed) as u32;
+            let r = full::File { id, name: f.name.clone(), mime: f.mime.clone(), size: f.data.len() as u64 };
+            held.insert(id, f);
+            r
+        }).collect()
+    }
+    pub fn drop_files(&self, l: &[u32]) { self.0.0.files.lock().unwrap().retain(|k, _| !l.contains(k)) }
+
+    pub async fn call(&self, call: full::Call) -> Result<full::Outcome> {
+        match self.ask(Req::Full { call }).await? { Answer::Full { reply } => Ok(*reply), _ => Ok(full::Outcome::Done) }
+    }
+
     pub async fn ask(&self, req: Req) -> Result<Answer> {
         let i = &self.0.0;
         if i.ended() { return Err(ApiError::local("The plugin isn't running")) }
@@ -61,7 +78,9 @@ impl Session {
         let (tx, rx) = oneshot::channel();
         i.waiting.lock().unwrap().insert(id, tx);
         i.tell(In::Ask { id, req });
-        match tokio::time::timeout(Duration::from_secs(60), rx).await {
+        // Uploads take as long as they take.
+        let long = !i.files.lock().unwrap().is_empty();
+        match tokio::time::timeout(Duration::from_secs(if long { 600 } else { 90 }), rx).await {
             Ok(Ok(r)) => r.map_err(ApiError::local),
             Ok(Err(_)) => Err(ApiError::local("The plugin stopped")),
             Err(_) => { i.waiting.lock().unwrap().remove(&id); Err(ApiError::local("The plugin didn't answer")) }
@@ -138,6 +157,9 @@ impl Translate {
             Ev::React { channel, id, user, emoji, on } => vec![Event::React { channel, id, user, reaction: model::Reaction { key: emoji.clone(), text: emoji, ..Default::default() }, add: on }],
             Ev::Typing { channel, user, on } => vec![Event::Typing { channel, user, on }],
             Ev::Read { channel, id } => vec![Event::Read { channel, last: id, mentions: 0 }],
+            Ev::World { world } => { self.me = Some(world.me.clone()); vec![Event::Reset(Box::new(world.state()))] }
+            // The app's own business.
+            Ev::Full { event } => if matches!(*event, Event::Reset(_) | Event::Account(_) | Event::Show(_) | Event::Notify { .. }) { vec![] } else { vec![*event] },
             Ev::Can { can } => vec![Event::Can(can)],
             Ev::Toast { text } => vec![Event::Show(Answer::Toast { text })],
             Ev::Show { answer } => vec![Event::Show(answer)],

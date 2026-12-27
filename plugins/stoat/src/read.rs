@@ -1,27 +1,7 @@
-//! Stoat (formerly Revolt): discovery, sign-in, REST, uploads and the events socket.
+//! What Stoat says, in the app's terms.
 
-use crate::{fluxer::part, model::*, rest::*, FilePart, Login, OutMessage, Profile};
-use futures_util::{SinkExt, StreamExt};
-use reqwest::Method;
-use serde_json::{json, Value};
-use std::{collections::HashMap, time::Duration};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
-use tokio_tungstenite::tungstenite::Message as Ws;
-
-const API: &str = "https://api.stoat.chat";
-const READY: &str = "ready=users&ready=servers&ready=channels&ready=members&ready=emojis&ready=voice_states&ready=channel_unreads";
-
-#[derive(Clone, Debug)]
-pub struct Instance {
-    pub api: String,
-    pub ws: String,
-    pub files: String,
-    pub proxy: String,
-    pub app: String,
-    /// Voice server names, best first.
-    pub nodes: Vec<String>,
-    pub video: VideoLimit,
-}
+use rl_plugin_kit::{full::*, json, plain, web::seg, Value};
+use std::collections::HashMap;
 
 /// How big a video each account may send, in pixels. Stoat removes people from the call for sending more.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,7 +13,7 @@ pub struct VideoLimit {
 }
 
 impl VideoLimit {
-    fn read(limits: &Value) -> Self {
+    pub fn read(limits: &Value) -> Self {
         // Without an answer, these are what Stoat comes with.
         let size = |v: &Value, or: u32| match arr(&v["video_resolution"]) { [w, h] => (w.as_u64().unwrap_or(0) * h.as_u64().unwrap_or(0)) as u32, _ => or };
         VideoLimit { new: size(&limits["new_user"], 1080 * 720), usual: size(&limits["default"], 1280 * 720), new_ms: limits["global"]["new_user_hours"].as_i64().unwrap_or(72) * 3_600_000 }
@@ -45,63 +25,13 @@ impl VideoLimit {
     }
 }
 
-pub async fn discover(http: &reqwest::Client, origin: Option<&str>) -> Result<Instance> {
-    let list = match origin.map(str::trim).filter(|s| !s.is_empty()) {
-        // Self-hosted servers put the API under /api.
-        Some(o) => { let o = crate::normalise_origin(o)?; vec![format!("{o}/api"), o] }
-        None => vec![API.to_string()],
-    };
-    let mut last = ApiError::local("Can't reach Stoat");
-    for api in list {
-        match Rest::new(http.clone(), &api, &[])?.get("/").await {
-            Ok(v) if v["ws"].is_string() => {
-                let f = &v["features"];
-                for u in [&v["ws"], &f["autumn"]["url"]] { crate::safety::endpoint(&s(u), &api)? }
-                return Ok(Instance {
-                    ws: s(&v["ws"]),
-                    app: s(&v["app"]),
-                    files: s(&f["autumn"]["url"]).trim_end_matches('/').into(),
-                    proxy: s(&f["january"]["url"]).trim_end_matches('/').into(),
-                    nodes: arr(&f["livekit"]["nodes"]).iter().map(|n| s(&n["name"])).collect(),
-                    video: VideoLimit::read(&f["limits"]),
-                    api,
-                });
-            }
-            Ok(_) => last = ApiError::local("That address isn't a Stoat server"),
-            Err(e) => last = e,
-        }
-    }
-    Err(last)
-}
-
-fn signed_in(v: &Value) -> Result<Login> {
-    match v["result"].as_str() {
-        Some("Success") => Ok(Login::Done { token: s(&v["token"]) }),
-        Some("MFA") => Ok(Login::NeedsCode { ticket: s(&v["ticket"]) }),
-        Some("Disabled") => Err(ApiError::local("This account is disabled")),
-        _ => Err(ApiError::local("The server sent an unexpected sign-in answer")),
-    }
-}
-
-pub async fn login(http: &reqwest::Client, i: &Instance, email: &str, password: &str) -> Result<Login> {
-    let rest = Rest::new(http.clone(), &i.api, &[])?;
-    signed_in(&rest.call(Method::POST, "/auth/session/login", Some(json!({"email": email, "password": password, "friendly_name": "Rusty Lobby"}))).await?)
-}
-
-pub async fn login_code(http: &reqwest::Client, i: &Instance, ticket: &str, code: &str) -> Result<Login> {
-    let rest = Rest::new(http.clone(), &i.api, &[])?;
-    // Authenticator codes are six digits; recovery codes are longer.
-    let key = if code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) { "totp_code" } else { "recovery_code" };
-    signed_in(&rest.call(Method::POST, "/auth/session/login", Some(json!({"mfa_ticket": ticket, "mfa_response": {key: code}, "friendly_name": "Rusty Lobby"}))).await?)
-}
-
-fn s(v: &Value) -> String {
+pub fn s(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
 }
-fn os(v: &Value) -> Option<String> {
+pub fn os(v: &Value) -> Option<String> {
     v.as_str().filter(|x| !x.is_empty()).map(String::from)
 }
-fn arr(v: &Value) -> &[Value] {
+pub fn arr(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
@@ -112,7 +42,7 @@ pub fn ulid_ms(id: &str) -> i64 {
     id.bytes().take(10).try_fold(0i64, |t, b| A.iter().position(|a| *a == b.to_ascii_uppercase()).map(|p| t * 32 + p as i64)).unwrap_or(0)
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Parse {
     pub files: String,
     pub proxy: String,
@@ -126,11 +56,11 @@ impl Parse {
         if self.proxy.is_empty() { None } else { Some(format!("{}/proxy?url={}", self.proxy, seg(url))) }
     }
 
-    fn file(&self, v: &Value) -> Option<String> {
+    pub fn file(&self, v: &Value) -> Option<String> {
         Some(format!("{}/{}/{}", self.files, os(&v["tag"])?, os(&v["_id"])?))
     }
 
-    fn user(&self, v: &Value) -> Option<User> {
+    pub fn user(&self, v: &Value) -> Option<User> {
         let id = os(&v["_id"])?;
         let online = v["online"].as_bool().unwrap_or(false);
         Some(User {
@@ -165,7 +95,7 @@ impl Parse {
         vec![Event::User(u), Event::Presence { user: id.clone(), presence: p, status: Some(t) }, Event::Relation { user: id, relation: r }]
     }
 
-    fn member(&self, v: &Value) -> Member {
+    pub fn member(&self, v: &Value) -> Member {
         Member { user: s(&v["_id"]["user"]), nick: os(&v["nickname"]), avatar: self.file(&v["avatar"]), roles: arr(&v["roles"]).iter().map(s).collect() }
     }
 
@@ -179,7 +109,7 @@ impl Parse {
         Emoji { url: format!("{}/emojis/{id}", self.files), id, name: s(&v["name"]), animated: v["animated"].as_bool().unwrap_or(false) }
     }
 
-    fn channel(&self, v: &Value) -> Channel {
+    pub fn channel(&self, v: &Value) -> Channel {
         let id = s(&v["_id"]);
         let kind = match v["channel_type"].as_str() {
             Some("SavedMessages") => ChannelKind::Notes,
@@ -260,7 +190,7 @@ impl Parse {
                 let m = &a["metadata"];
                 let kind = match m["type"].as_str() { Some("Image") => MediaKind::Image, Some("Video") => MediaKind::Video, Some("Audio") => MediaKind::Audio, _ => MediaKind::File };
                 let base = self.file(a).unwrap_or_default();
-                Attachment { name: crate::safety::plain(&s(&a["filename"])), url: format!("{base}/{}", seg(&s(&a["filename"]))), preview: (kind == MediaKind::Image).then(|| base.clone()), kind, size: a["size"].as_u64().unwrap_or(0), width: m["width"].as_u64().unwrap_or(0) as u32, height: m["height"].as_u64().unwrap_or(0) as u32 }
+                Attachment { name: plain(&s(&a["filename"])), url: format!("{base}/{}", seg(&s(&a["filename"]))), preview: (kind == MediaKind::Image).then(|| base.clone()), kind, size: a["size"].as_u64().unwrap_or(0), width: m["width"].as_u64().unwrap_or(0) as u32, height: m["height"].as_u64().unwrap_or(0) as u32 }
             }).collect(),
             embeds: arr(&v["embeds"]).iter().filter_map(|e| self.embed(e)).collect(),
             reactions: v["reactions"].as_object().map(|o| o.iter().map(|(k, users)| Reaction { count: arr(users).len() as u32, ..self.reaction(k) }).collect()).unwrap_or_default(),
@@ -274,7 +204,7 @@ impl Parse {
     }
 
     /// Like [`Parse::message`], and marks which reactions are ours.
-    fn message_for(&self, v: &Value, me: &str) -> Message {
+    pub fn message_for(&self, v: &Value, me: &str) -> Message {
         let mut m = self.message(v);
         for r in &mut m.reactions {
             r.me = arr(&v["reactions"][&r.key]).iter().any(|u| u == me);
@@ -289,9 +219,10 @@ impl Parse {
 }
 
 /// Stoat sends partial updates with a list of cleared fields, so whole records are kept to patch.
-struct Mirror {
-    p: Parse,
-    me: String,
+#[derive(Default)]
+pub struct Mirror {
+    pub p: Parse,
+    pub me: String,
     users: HashMap<Id, Value>,
     servers: HashMap<Id, Value>,
     channels: HashMap<Id, Value>,
@@ -364,7 +295,7 @@ impl Mirror {
         }
     }
 
-    fn ready(&mut self, v: &Value) -> State {
+    pub fn ready(&mut self, v: &Value) -> World {
         self.users.clear();
         self.servers.clear();
         self.channels.clear();
@@ -372,33 +303,32 @@ impl Mirror {
         self.emojis.clear();
         self.put(v);
         self.me = self.users.values().find(|u| u["relationship"] == "User").map(|u| s(&u["_id"])).unwrap_or_default();
-        let mut st = State { me: self.me.clone(), ..Default::default() };
+        let mut out = vec![];
         for u in self.users.values() {
-            self.p.user_events(u).into_iter().for_each(|e| st.apply(e));
+            self.p.user_events(u).into_iter().for_each(|e| out.push(e));
         }
         for x in arr(&v["servers"]) {
-            self.server(&s(&x["_id"])).into_iter().for_each(|e| st.apply(e));
+            self.server(&s(&x["_id"])).into_iter().for_each(|e| out.push(e));
         }
         for id in self.channels.keys().filter(|c| !self.channels[*c]["server"].is_string()) {
-            self.chan(id).into_iter().for_each(|e| st.apply(e));
+            self.chan(id).into_iter().for_each(|e| out.push(e));
         }
         for c in arr(&v["voice_states"]) {
             for p in arr(&c["participants"]) {
-                st.apply(Event::Voice { state: self.p.voice(&s(&c["id"]), p), joined: true });
+                out.push(Event::Voice { state: self.p.voice(&s(&c["id"]), p), joined: true });
             }
         }
         for r in arr(&v["channel_unreads"]) {
-            st.apply(Event::Read { channel: s(&r["_id"]["channel"]), last: s(&r["last_id"]), mentions: arr(&r["mentions"]).len() as u32 });
+            out.push(Event::Read { channel: s(&r["_id"]["channel"]), last: s(&r["last_id"]), mentions: arr(&r["mentions"]).len() as u32 });
         }
-        st
+        World { me: self.me.clone(), emoji_url: format!("{}/emojis/{{id}}", self.p.files), events: out, order: vec![] }
     }
 
-    fn event(&mut self, v: &Value) -> Vec<Event> {
+    pub fn event(&mut self, v: &Value) -> Vec<Event> {
         let id = || s(&v["id"]);
         let user = || s(&v["user"]);
         match v["type"].as_str().unwrap_or_default() {
             "Bulk" => arr(&v["v"]).iter().flat_map(|e| self.event(e)).collect(),
-            "Ready" => vec![Event::Reset(Box::new(self.ready(v)))],
             "Message" => {
                 let author = v["user"].is_object().then(|| self.p.user(&v["user"])).flatten();
                 let member = v["member"].is_object().then(|| (s(&v["member"]["_id"]["server"]), self.p.member(&v["member"])));
@@ -540,7 +470,7 @@ impl Mirror {
                 let ringing = v["ended"] != true && v["initiator_id"] != self.me;
                 vec![Event::Ring { channel: s(&v["channel_id"]), from: s(&v["initiator_id"]), ringing }]
             }
-            "UserMoveVoiceChannel" => vec![Event::VoiceGrant(VoiceGrant { channel: s(&v["to"]), url: s(&v["node"]), token: s(&v["token"]), connection: None, e2ee_key: None, direct: None })],
+            "UserMoveVoiceChannel" => vec![Event::VoiceGrant(VoiceGrant { channel: s(&v["to"]), url: s(&v["node"]), token: s(&v["token"]), connection: None, e2ee_key: None, direct: None, max_pixels: 0 })],
             _ => vec![],
         }
     }
@@ -549,168 +479,6 @@ impl Mirror {
 /// Category IDs are only unique within a server.
 fn cat_id(server: &str, cat: &str) -> String {
     format!("cat:{server}:{cat}")
-}
-
-#[derive(Clone)]
-pub struct Stoat {
-    pub rest: Rest,
-    pub inst: Instance,
-    pub parse: Parse,
-    ws: UnboundedSender<Value>,
-}
-
-impl Stoat {
-    pub fn start(http: reqwest::Client, inst: Instance, token: String, events: UnboundedSender<Event>) -> Result<Self> {
-        let rest = Rest::new(http, &inst.api, &[("X-Session-Token", &token)])?;
-        let parse = Parse { files: inst.files.clone(), proxy: inst.proxy.clone(), api: inst.api.clone() };
-        let (ws, rx) = unbounded_channel();
-        tokio::spawn(socket(inst.ws.clone(), token, parse.clone(), rx, events));
-        Ok(Stoat { rest, inst, parse, ws })
-    }
-
-    pub fn typing(&self, channel: &str, on: bool) {
-        let _ = self.ws.send(json!({"type": if on { "BeginTyping" } else { "EndTyping" }, "channel": channel}));
-    }
-
-    pub fn focus(&self, server: &str) {
-        let _ = self.ws.send(json!({"type": "Subscribe", "server_id": server}));
-    }
-
-    fn page(&self, v: &Value, me: &str) -> (Vec<Message>, Vec<User>, Vec<Member>) {
-        let list = v.as_array().map(Vec::as_slice).unwrap_or_else(|| arr(&v["messages"]));
-        (list.iter().map(|m| self.parse.message_for(m, me)).collect(), arr(&v["users"]).iter().filter_map(|u| self.parse.user(u)).collect(), arr(&v["members"]).iter().map(|m| self.parse.member(m)).collect())
-    }
-
-    pub async fn history(&self, channel: &str, before: Option<&str>, limit: usize, me: &str) -> Result<(Vec<Message>, Vec<User>, Vec<Member>)> {
-        let mut p = format!("/channels/{}/messages?limit={limit}&include_users=true", seg(channel));
-        if let Some(b) = before { p += &format!("&before={}", seg(b)) }
-        Ok(self.page(&self.rest.get(&p).await?, me))
-    }
-
-    pub async fn search(&self, channel: &str, text: Option<&str>, me: &str) -> Result<(Vec<Message>, Vec<User>, Vec<Member>)> {
-        let mut body = json!({"limit": 50, "include_users": true, "sort": "Latest"});
-        match text { Some(t) => body["query"] = json!(t), None => body["pinned"] = json!(true) }
-        Ok(self.page(&self.rest.call(Method::POST, &format!("/channels/{}/search", seg(channel)), Some(body)).await?, me))
-    }
-
-    pub async fn upload(&self, tag: &str, f: FilePart) -> Result<String> {
-        let form = reqwest::multipart::Form::new().part("file", part(f)?);
-        let files = Rest { base: self.inst.files.clone(), ..self.rest.clone() };
-        let v = files.send(files.req(Method::POST, &format!("/{tag}")).multipart(form)).await?;
-        os(&v["id"]).ok_or_else(|| ApiError::local("The file server didn't return an ID"))
-    }
-
-    pub async fn send(&self, channel: &str, m: OutMessage) -> Result<Message> {
-        let mut ids = vec![];
-        for f in m.files { ids.push(self.upload("attachments", f).await?) }
-        let mut body = json!({"content": m.content, "nonce": m.nonce, "replies": m.replies.iter().map(|r| json!({"id": r, "mention": m.ping_reply, "fail_if_not_exists": false})).collect::<Vec<_>>()});
-        if !ids.is_empty() { body["attachments"] = json!(ids) }
-        Ok(self.parse.message(&self.rest.call(Method::POST, &format!("/channels/{}/messages", seg(channel)), Some(body)).await?))
-    }
-
-    pub async fn open_dm(&self, users: &[Id]) -> Result<Channel> {
-        let v = if users.len() == 1 { self.rest.get(&format!("/users/{}/dm", seg(&users[0]))).await? } else { self.rest.call(Method::POST, "/channels/create", Some(json!({"name": "New group", "users": users}))).await? };
-        Ok(self.parse.channel(&v))
-    }
-
-    pub async fn members(&self, server: &str) -> Result<(Vec<Member>, Vec<User>)> {
-        let v = self.rest.get(&format!("/servers/{}/members", seg(server))).await?;
-        Ok((arr(&v["members"]).iter().map(|m| self.parse.member(m)).collect(), arr(&v["users"]).iter().filter_map(|u| self.parse.user(u)).collect()))
-    }
-
-    pub async fn profile(&self, user: &str) -> Result<Profile> {
-        let v = self.rest.get(&format!("/users/{}/profile", seg(user))).await?;
-        Ok(Profile { bio: s(&v["content"]), pronouns: String::new(), banner: self.parse.file(&v["background"]) })
-    }
-
-    pub async fn set_status(&self, presence: Presence, text: &str) -> Result<()> {
-        let p = match presence { Presence::Online => "Online", Presence::Idle => "Idle", Presence::Focus => "Focus", Presence::Dnd => "Busy", Presence::Offline => "Invisible" };
-        let body = if text.is_empty() { json!({"status": {"presence": p}, "remove": ["StatusText"]}) } else { json!({"status": {"presence": p, "text": text}}) };
-        self.rest.call(Method::PATCH, "/users/@me", Some(body)).await.map(drop)
-    }
-
-    pub fn video_limit(&self, me: &str) -> u32 { self.inst.video.of(me, now_ms()) }
-
-    pub async fn voice_join(&self, channel: &str, ring: &[Id]) -> Result<VoiceGrant> {
-        let mut last = ApiError::local("This server has no voice servers");
-        for node in &self.inst.nodes {
-            let mut body = json!({"node": node, "force_disconnect": true});
-            if !ring.is_empty() { body["recipients"] = json!(ring) }
-            match self.rest.call(Method::POST, &format!("/channels/{}/join_call", seg(channel)), Some(body)).await {
-                Ok(v) => return Ok(VoiceGrant { channel: channel.into(), url: s(&v["url"]), token: s(&v["token"]), connection: None, e2ee_key: None, direct: None }),
-                Err(e) if e.code == "UnknownNode" || e.status >= 500 => last = e,
-                Err(e) => return Err(e),
-            }
-        }
-        Err(last)
-    }
-}
-
-async fn socket(url: String, token: String, p: Parse, mut cmds: UnboundedReceiver<Value>, events: UnboundedSender<Event>) {
-    let mut m = Mirror { p, me: String::new(), users: HashMap::new(), servers: HashMap::new(), channels: HashMap::new(), members: HashMap::new(), emojis: HashMap::new() };
-    let mut wait = 1u64;
-    loop {
-        let mut got_ready = false;
-        let mut why = String::from("Reconnecting to Stoat…");
-        match session(&url, &token, &mut m, &mut cmds, &events, &mut got_ready).await {
-            Ok(true) => return,
-            Ok(false) => log::info!("stoat socket closed, reconnecting"),
-            Err(e) => { log::warn!("stoat socket: {e}"); why = format!("Can't connect: {e}") }
-        }
-        if events.send(Event::Disconnected(why)).is_err() { return }
-        wait = if got_ready { 1 } else { (wait * 2).min(60) };
-        tokio::time::sleep(Duration::from_millis(wait * 1000 + now_ms() as u64 % 700)).await;
-    }
-}
-
-/// `true` when the account is finished with, `false` to reconnect.
-async fn session(url: &str, token: &str, m: &mut Mirror, cmds: &mut UnboundedReceiver<Value>, events: &UnboundedSender<Event>, got_ready: &mut bool) -> std::result::Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    let sock = crate::rest::socket(url, &format!("version=1&format=json&{READY}"), &crate::rest::tag(token)).await?;
-    let (mut tx, mut rx) = sock.split();
-    // In a message, not the address, so the token stays out of server logs.
-    tx.send(Ws::text(json!({"type": "Authenticate", "token": token}).to_string())).await?;
-    let mut beat = tokio::time::interval(Duration::from_secs(15));
-    let mut unanswered = 0;
-    loop {
-        tokio::select! {
-            _ = beat.tick() => {
-                if unanswered > 2 { return Ok(false) }
-                unanswered += 1;
-                tx.send(Ws::text(json!({"type": "Ping", "data": 0}).to_string())).await?;
-            }
-            c = cmds.recv(), if *got_ready => match c {
-                Some(c) => tx.send(Ws::text(c.to_string())).await?,
-                None => { let _ = tx.close().await; return Ok(true) }
-            },
-            msg = rx.next() => {
-                let text = match msg {
-                    Some(Ok(Ws::Text(t))) => t,
-                    Some(Ok(Ws::Close(_))) | None => return Ok(false),
-                    Some(Ok(_)) => continue,
-                    Some(Err(e)) => return Err(e.into()),
-                };
-                unanswered = 0;
-                let v: Value = serde_json::from_str(&text)?;
-                match v["type"].as_str() {
-                    Some("Error") => {
-                        let kind = v["data"]["type"].as_str().or(v["error"].as_str()).unwrap_or_default();
-                        if matches!(kind, "InvalidSession" | "OnboardingNotFinished") {
-                            let _ = events.send(Event::LoggedOut);
-                            return Ok(true);
-                        }
-                        return Ok(false);
-                    }
-                    Some("Logout") => { let _ = events.send(Event::LoggedOut); return Ok(true) }
-                    t => {
-                        *got_ready |= t == Some("Ready");
-                        for e in m.event(&v) {
-                            if events.send(e).is_err() { return Ok(true) }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -740,7 +508,7 @@ mod tests {
             "servers": [{"_id": "S", "owner": "U1", "name": "Lobby", "channels": ["A", "B"], "categories": [{"id": "c1", "title": "Voice", "channels": ["B"]}], "roles": {"R": {"name": "Mod", "rank": 1, "colour": "#ff0000"}}}],
             "channels": [{"channel_type": "TextChannel", "_id": "A", "server": "S", "name": "general"}, {"channel_type": "TextChannel", "_id": "B", "server": "S", "name": "vc", "voice": {}}],
             "members": [{"_id": {"server": "S", "user": "U1"}, "roles": ["R"]}]
-        }));
+        })).state();
         assert_eq!(st.me, "U1");
         let tree = st.channel_tree("S");
         assert_eq!(tree[0].1[0].name, "general");

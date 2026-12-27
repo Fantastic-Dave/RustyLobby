@@ -1,0 +1,12 @@
+[package]
+name = "stoat"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Stoat for Rusty Lobby"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rl-plugin-kit = { path = "../kit" }

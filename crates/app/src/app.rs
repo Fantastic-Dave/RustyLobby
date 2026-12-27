@@ -129,6 +129,7 @@ pub struct App {
     typed_at: Option<Instant>,
     toast_serial: u64,
     api: Vec<Endpoint>,
+    api_all: Vec<Endpoint>,
     api_net: Net,
     api_open: Option<Endpoint>,
     pub models: Models,
@@ -163,6 +164,8 @@ pub struct App {
 #[derive(Default)]
 struct LoginFlow {
     ticket: String,
+    /// Where the code is approved, with the code in it.
+    page: String,
     serial: u64,
 }
 
@@ -204,7 +207,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let handle = ui.clone_strong();
     let mut app = App {
         ui, store, vault, accs: vec![], next: 1, pics: Pics::new(rl_core::rest::media_client()), http, server: None, channel: None, last_channel: HashMap::new(), closed: HashSet::new(), loading: false, list: None, context: None, files: vec![], pending: vec![],
-        reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, check: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_net: Net::Fluxer, api_open: None, models, cache: HashMap::new(), pic_timer: false, save_soon: false, video_on: true, locked: false, asking: false, picking: false, left: None,
+        reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, check: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_all: vec![], api_net: Net::FLUXER, api_open: None, models, cache: HashMap::new(), pic_timer: false, save_soon: false, video_on: true, locked: false, asking: false, picking: false, left: None,
         known: vec![], hooks: vec![], passed: Default::default(), plugin_open: String::new(), add_fields: vec![], form_fields: vec![], last_target: Target::default(), reading: String::new(), conn: Default::default(), conn_pass: String::new(), want_plugin: false,
     };
     app.apply_theme(true);
@@ -258,10 +261,9 @@ impl App {
         let (cfg, round) = (a.cfg.clone(), a.round);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         go(async move {
-            let origin = Some(cfg.origin.as_str()).filter(|o| !o.is_empty());
             let mut wait = 2;
             loop {
-                match Client::connect(cfg.net, origin, cfg.token.clone(), tx.clone()).await {
+                match Client::connect(cfg.net, &cfg.origin, &cfg.token, tx.clone()) {
                     Ok(c) => return c,
                     // Replaced by a newer try.
                     Err(_) if !current(id, round).await => std::future::pending::<()>().await,
@@ -329,7 +331,7 @@ impl App {
                     self.toast(m);
                     continue;
                 }
-                Event::Show(x) => { let n = self.acc(id).and_then(|a| if let Net::Plugin(p) = a.cfg.net { Some(p) } else { None }).unwrap_or_default(); self.plugin_says(Some(id), n, x.clone()); continue }
+                Event::Show(x) => { let n = self.acc(id).and_then(|a| Some(a.cfg.net.id())).unwrap_or_default(); self.plugin_says(Some(id), n, x.clone()); continue }
                 Event::Notify { title, text } => { platform::notify(title, text); continue }
                 Event::Account(t) => { if let Some(a) = self.acc_mut(id) { a.cfg.token = t.clone() } self.save_accounts(); continue }
                 Event::Message { msg, .. } => {
@@ -666,11 +668,10 @@ impl App {
     fn load(&mut self, before: Option<Id>) {
         let Some((acc, ch)) = self.channel.clone() else { return };
         let Some(c) = self.client(acc) else { return };
-        let me = self.acc(acc).map(|a| a.state.me.clone()).unwrap_or_default();
         self.loading = true;
         self.render_chat();
         let old = before.is_some();
-        go(async move { let r = c.history(&ch, before.as_deref(), 50, &me).await; (ch, r) }, move |a, (ch, r)| {
+        go(async move { let r = c.history(&ch, before.as_deref(), 50).await; (ch, r) }, move |a, (ch, r)| {
             let here = a.channel.as_ref() == Some(&(acc, ch.clone()));
             match r {
                 Ok(((m, u, mem), end)) => {
@@ -739,7 +740,7 @@ impl App {
             match r {
                 Ok((m, answer)) => {
                     a.pending.retain(|p| p.msg.nonce.as_ref() != Some(&nonce));
-                    if let Some(x) = answer { let n = a.acc(acc).and_then(|a| if let Net::Plugin(p) = a.cfg.net { Some(p) } else { None }).unwrap_or_default(); a.plugin_says(Some(acc), n, x) }
+                    if let Some(x) = answer { let n = a.acc(acc).and_then(|a| Some(a.cfg.net.id())).unwrap_or_default(); a.plugin_says(Some(acc), n, x) }
                     let Some(mut m) = m else { return a.render_chat() };
                     m.nonce = None;
                     // The socket usually delivers it too; the map keeps one copy.
@@ -759,19 +760,19 @@ impl App {
     fn encode(&self, acc: u32, ch: &str, text: &str) -> String {
         let Some(a) = self.acc(acc) else { return text.into() };
         // A plugin gets it as typed.
-        if matches!(a.cfg.net, Net::Plugin(_)) { return text.into() }
+        if !a.cfg.net.full() { return text.into() }
         let st = &a.state;
         let server = st.channels.get(ch).and_then(|c| c.server.clone());
-        let fl = a.cfg.net == Net::Fluxer;
+        let marks = a.cfg.net.about();
         let mut names: Vec<(String, String)> = vec![];
         if let Some(s) = server.as_ref().and_then(|s| st.servers.get(s)) {
             for id in s.members.keys() { if let Some(u) = st.users.get(id) { names.push((format!("@{}", u.username), format!("<@{id}>"))) } }
-            for r in s.roles.values() { names.push((format!("@{}", r.name), if fl { format!("<@&{}>", r.id) } else { format!("<%{}>", r.id) })) }
+            for r in s.roles.values() { names.push((format!("@{}", r.name), marks.role_mark.replace("{id}", &r.id))) }
             for c in st.channels.values().filter(|c| c.server == server && !c.name.is_empty() && c.kind != rl_core::ChannelKind::Category) { names.push((format!("#{}", c.name), format!("<#{}>", c.id))) }
         } else if let Some(c) = st.channels.get(ch) {
             for id in &c.recipients { if let Some(u) = st.users.get(id) { names.push((format!("@{}", u.username), format!("<@{id}>"))) } }
         }
-        for e in st.servers.values().flat_map(|s| &s.emojis) { names.push((format!(":{}:", e.name), if fl { format!("<{}:{}:{}>", if e.animated { "a" } else { "" }, e.name, e.id) } else { format!(":{}:", e.id) })) }
+        for e in st.servers.values().flat_map(|s| &s.emojis) { names.push((format!(":{}:", e.name), marks.emoji_mark.replace("{a}", if e.animated { "a" } else { "" }).replace("{name}", &e.name).replace("{id}", &e.id))) }
         swap(text, names)
     }
 
@@ -793,7 +794,7 @@ impl App {
         let Some(st) = self.acc(acc).map(|a| &a.state) else { return vec![] };
         let server = st.channels.get(&ch).and_then(|c| c.server.clone());
         let q = word.get(1..).unwrap_or_default().to_lowercase();
-        let plug = self.acc(acc).is_some_and(|a| matches!(a.cfg.net, Net::Plugin(_)));
+        let plug = self.acc(acc).is_some_and(|a| !a.cfg.net.full());
         match word.chars().next() {
             Some('@') if plug => {
                 // Names stand for themselves there, with a colon when someone is spoken to.
@@ -879,10 +880,9 @@ impl App {
         let Some(a) = self.acc(acc) else { return };
         let Some(m) = a.state.msg(&ch, id).or_else(|| self.list.as_ref().and_then(|l| l.1.iter().find(|m| m.id == id))).cloned() else { return };
         let mine = m.author == a.state.me && m.author_name.is_none();
-        let fluxer = a.cfg.net == Net::Fluxer;
         let mut v: Vec<(&str, bool, MenuFn)> = vec![];
         let c = || (ch.clone(), m.id.clone());
-        let builtin = !matches!(a.cfg.net, Net::Plugin(_));
+        let builtin = a.cfg.net.full();
         let can = |c: Can| self.can(acc, c);
         let t = Target { message: m.id.clone(), channel: ch.clone(), ..self.target(acc, Some(&ch), Some(&m.author)) };
         let extra = self.plugin_entries(Place::Message, acc, &t);
@@ -909,11 +909,11 @@ impl App {
         let (h, i) = c();
         let on = !m.pinned;
         if builtin { v.push((if on { "Pin" } else { "Unpin" }, false, Box::new(move |x| x.run(acc, if on { "Pinned" } else { "Unpinned" }, |c| async move { c.pin(&h, &i, on).await })))) }
-        if fluxer {
+        if can(Can::Save) {
             let (h, i) = c();
-            v.push(("Save for later", false, Box::new(move |x| x.run(acc, "Saved", |c| async move { c.raw(reqwest::Method::POST, "/users/@me/saved-messages", Some(serde_json::json!({"channel_id": h, "message_id": i}))).await.map(drop) }))));
+            v.push(("Save for later", false, Box::new(move |x| x.run(acc, "Saved", |c| async move { c.keep(&h, &i).await }))));
             let (h, i) = c();
-            v.push(("Start a thread", false, Box::new(move |x| x.open_form("Start a thread", "", "Start", false, &[("Name", "")], Box::new(move |x, f| x.run(acc, "Thread started", |c| async move { c.raw(reqwest::Method::POST, &format!("/channels/{h}/messages/{i}/threads"), Some(serde_json::json!({"name": f[0]}))).await.map(drop) }))))));
+            v.push(("Start a thread", false, Box::new(move |x| x.open_form("Start a thread", "", "Start", false, &[("Name", "")], Box::new(move |x, f| x.run(acc, "Thread started", |c| async move { c.thread(&h, &i, &f[0]).await }))))));
         }
         let (h, i) = c();
         v.push(("Mark unread from here", false, Box::new(move |x| {
@@ -921,8 +921,7 @@ impl App {
             let prev = a.state.messages.get(&h).and_then(|l| l.range(..rl_core::OrdId::from(i.as_str())).next_back().map(|(k, _)| k.1.clone()));
             let Some(prev) = prev else { return x.toast("That's the first message") };
             a.state.apply(Event::Read { channel: h.clone(), last: prev.clone(), mentions: 0 });
-            // Fluxer ignores going backwards unless told it was on purpose.
-            x.run(acc, "", |c| async move { match &c { Client::Fluxer(_) => c.raw(reqwest::Method::POST, &format!("/channels/{h}/messages/{prev}/ack"), Some(serde_json::json!({"manual": true, "mention_count": 0}))).await.map(drop), _ => c.ack(&h, &prev).await } });
+            x.run(acc, "", |c| async move { c.unread(&h, &prev).await });
             x.channel = None; x.models.messages.set_vec(vec![]); x.ui.set_chat_open(false); x.render();
         })));
         if !mine && builtin {
@@ -936,18 +935,14 @@ impl App {
 
     fn report(&mut self, acc: u32, ch: Id, id: Id) {
         self.open_form("Report this message?", "The network's own moderators will look at it.", "Report", true, &[("What's wrong with it?", "")], Box::new(move |x, f| x.run(acc, "Reported. Thank you.", |c| async move {
-            let (p, b) = match &c {
-                Client::Fluxer(_) => ("/reports/message", serde_json::json!({"channel_id": ch, "message_id": id, "category": "other", "additional_info": f[0]})),
-                _ => ("/safety/report", serde_json::json!({"content": {"type": "Message", "id": id, "report_reason": "NoneSpecified"}, "additional_context": f[0]})),
-            };
-            c.raw(reqwest::Method::POST, p, Some(b)).await.map(drop)
+            c.report(&ch, &id, &f[0]).await
         })));
     }
 
     /// Stored mentions back to names, for editing.
     pub fn decode(&self, acc: u32, text: &str) -> String {
         let Some(a) = self.acc(acc) else { return text.into() };
-        if matches!(a.cfg.net, Net::Plugin(_)) { return text.into() }
+        if !a.cfg.net.full() { return text.into() }
         let st = &a.state;
         let mut n: Vec<(String, String)> = vec![];
         for u in st.users.values() { n.push((format!("<@{}>", u.id), format!("@{}", u.username))) }
@@ -970,10 +965,10 @@ impl App {
         let mut out = vec![];
         if let Some((acc, _)) = self.channel.clone() {
             let list: Vec<rl_core::Emoji> = self.acc(acc).map(|a| a.state.servers.values().flat_map(|s| s.emojis.clone()).filter(|e| e.name.to_lowercase().contains(&q)).take(120).collect()).unwrap_or_default();
-            let fl = self.acc(acc).is_some_and(|a| a.cfg.net == Net::Fluxer);
+            let key = self.acc(acc).map(|a| a.cfg.net.about().emoji_key).unwrap_or_default();
             for e in list {
                 let pic = self.pics.get(&e.url, 96);
-                out.push(EmojiItem { insert: if fl { format!("{}:{}", e.name, e.id) } else { e.id.clone() }.into(), text: e.name.as_str().into(), has_pic: pic.is_some(), pic: pic.unwrap_or_default(), name: e.name.into() });
+                out.push(EmojiItem { insert: key.replace("{name}", &e.name).replace("{id}", &e.id).into(), text: e.name.as_str().into(), has_pic: pic.is_some(), pic: pic.unwrap_or_default(), name: e.name.into() });
             }
         }
         let n = |e: &&emojis::Emoji| q.is_empty() || e.name().contains(&q) || e.shortcodes().any(|s| s.contains(&q));
@@ -1025,16 +1020,15 @@ impl App {
         let Some(a) = self.acc(acc) else { return };
         let Some(c) = a.state.channels.get(&id).cloned() else { return };
         let name = a.state.channel_name(&c);
-        let fluxer = a.cfg.net == Net::Fluxer;
         let mut v: Vec<(&str, bool, MenuFn)> = vec![];
-        let builtin = !matches!(a.cfg.net, Net::Plugin(_));
+        let builtin = a.cfg.net.full();
         let extra = self.plugin_entries(Place::Channel, acc, &self.target(acc, Some(&id), None));
         let topic = self.can(acc, Can::Topic);
         let leave = self.can(acc, Can::LeaveChannel);
         let d = || id.clone();
         if k.is_empty() && builtin {
             v.push(("Pinned messages", false, Box::new(|x| x.act("pins", "", ""))));
-            if fluxer {
+            if self.can(acc, Can::Poll) {
                 let i = d();
                 v.push(("Create a poll", false, Box::new(move |x| x.open_form("Create a poll", "Separate the answers with commas. It stays open for a day.", "Post", false, &[("Question", ""), ("Answers", "")], Box::new(move |x, f| {
                     let ans: Vec<String> = f[1].split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
@@ -1083,7 +1077,7 @@ impl App {
         let Some((acc, id)) = (if k.is_empty() { self.server.clone() } else { self.split(k) }) else { return };
         let Some(s) = self.acc(acc).and_then(|a| a.state.servers.get(&id)).cloned() else { return };
         let mine = self.acc(acc).is_some_and(|a| a.state.me == s.owner);
-        let builtin = self.acc(acc).is_some_and(|a| !matches!(a.cfg.net, Net::Plugin(_)));
+        let builtin = self.acc(acc).is_some_and(|a| a.cfg.net.full());
         let extra = self.plugin_entries(Place::Server, acc, &Target { server: id.clone(), server_name: s.name.clone(), ..self.target(acc, None, None) });
         let d = || id.clone();
         let mut v: Vec<(&str, bool, MenuFn)> = vec![];
@@ -1123,7 +1117,7 @@ impl App {
         let member = server.as_ref().and_then(|s| a.state.servers.get(s)).and_then(|s| s.members.get(&id)).cloned();
         let title = if u.name() == u.tag() { u.tag() } else { format!("{}  ·  {}", u.name(), u.tag()) };
         let d = || id.clone();
-        let builtin = !matches!(a.cfg.net, Net::Plugin(_));
+        let builtin = a.cfg.net.full();
         let here = self.channel.clone().filter(|c| c.0 == acc).map(|c| c.1).unwrap_or_default();
         let extra = self.plugin_entries(Place::User, acc, &self.target(acc, Some(&here), Some(&id)));
         let can = |c: Can| self.can(acc, c);
@@ -1205,7 +1199,7 @@ impl App {
         if let Some(c) = have { self.server = None; return self.open_channel(acc, &c) }
         let Some(c) = self.client(acc) else { return };
         go(async move { c.open_dm(&[user]).await }, move |a, r| match r {
-            Ok(c) if a.acc(acc).is_some_and(|x| matches!(x.cfg.net, Net::Plugin(_))) => { a.server = None; a.open_soon(acc, c.id, 0) }
+            Ok(c) if a.acc(acc).is_some_and(|x| !x.cfg.net.full()) => { a.server = None; a.open_soon(acc, c.id, 0) }
             Ok(c) => { let id = c.id.clone(); if let Some(x) = a.acc_mut(acc) { x.state.apply(Event::Channel(c)) } a.server = None; a.open_channel(acc, &id) }
             Err(e) => a.toast(&e.to_string()),
         });
@@ -1216,7 +1210,7 @@ impl App {
         let Some(a) = self.acc(acc) else { return Target::default() };
         let c = ch.and_then(|c| a.state.channels.get(c));
         let s = c.and_then(|c| c.server.clone());
-        let net = if matches!(a.cfg.net, Net::Plugin(_)) || a.cfg.origin.is_empty() { a.cfg.net.label().into() } else { format!("{} ({})", a.cfg.net.label(), a.cfg.origin.split("://").last().unwrap_or_default()) };
+        let net = if !a.cfg.net.full() || a.cfg.origin.is_empty() { a.cfg.net.label().into() } else { format!("{} ({})", a.cfg.net.label(), a.cfg.origin.split("://").last().unwrap_or_default()) };
         Target {
             account: a.cfg.name.clone(), network: net, server_name: s.as_ref().and_then(|s| a.state.servers.get(s)).map(|s| s.name.clone()).unwrap_or_default(), channel: ch.unwrap_or_default().into(), channel_name: c.map(|c| a.state.channel_name(c)).unwrap_or_default(),
             user_name: user.map(|u| a.state.display_name(s.as_deref(), u)).unwrap_or_default(), user: user.unwrap_or_default().into(), server: s.unwrap_or_default(), message: String::new(),
@@ -1289,12 +1283,12 @@ impl App {
             Ok(Login::NeedsCode { ticket }) => { self.login.ticket = ticket; self.ui.set_add_step(1) }
             Ok(Login::CheckEmail { ticket }) => {
                 self.ui.set_add_step(2);
-                let (http, host) = (self.http.clone(), self.host.clone());
+                let host = self.host.clone();
                 go(async move {
-                    let i = rl_core::fluxer::discover(&http, Some(&host)).await?;
+                    let v = Client::visitor(net, &host)?;
                     for _ in 0..300 {
                         tokio::time::sleep(Duration::from_secs(3)).await;
-                        if let Some(l) = rl_core::fluxer::poll_email(&http, &i, &ticket).await? { return Ok(l) }
+                        if let Some(l) = v.logged(rl_core::Call::EmailPoll { ticket: ticket.clone() }).await? { return Ok(l) }
                     }
                     Err(rl_core::ApiError::local("The email link wasn't opened in time. Start again."))
                 }, move |a, r| { if r.is_err() && a.login.serial == serial { a.ui.set_add_step(0) } a.finish_login(serial, net, r) });
@@ -1315,23 +1309,37 @@ impl App {
         self.render();
     }
 
-    fn begin(&mut self) -> (u64, reqwest::Client, String, Net) {
+    fn begin(&mut self) -> (u64, String, Net) {
         self.login.serial += 1;
         self.ui.set_busy(true);
         self.ui.set_add_note("".into());
-        (self.login.serial, self.http.clone(), self.host.clone(), if self.ui.get_add_net() == 0 { Net::Fluxer } else { Net::Stoat })
+        (self.login.serial, self.host.clone(), self.nets().get(self.ui.get_add_net() as usize).copied().unwrap_or(Net::FLUXER))
     }
 
     // ------------------------------------------------------------ console
 
     fn api_list(&mut self, q: &str) {
-        let mut all = catalogue::search(self.api_net, q);
-        self.ui.set_api_count(catalogue::all().filter(|e| e.net == self.api_net).count() as i32);
-        all.sort_by_key(|e| (e.group, e.path));
-        let rows: Vec<ApiItem> = all.iter().enumerate().take(150).map(|(i, e)| ApiItem { index: i as i32, method: e.method.into(), path: e.path.into(), title: e.title.into(), group: e.group.into() }).collect();
+        let mut all = catalogue::search(&self.api_all, q);
+        self.ui.set_api_count(self.api_all.len() as i32);
+        all.sort_by(|a, b| (&a.group, &a.path).cmp(&(&b.group, &b.path)));
+        let rows: Vec<ApiItem> = all.iter().enumerate().take(150).map(|(i, e)| ApiItem { index: i as i32, method: e.method.as_str().into(), path: e.path.as_str().into(), title: e.title.as_str().into(), group: e.group.as_str().into() }).collect();
         self.api = all;
         self.ui.set_apis(ModelRc::new(VecModel::from(rows)));
-        self.ui.set_api_net(if self.api_net == Net::Fluxer { 0 } else { 1 });
+    }
+
+    /// Networks with an API to look into.
+    fn api_nets(&self) -> Vec<Net> { self.nets().into_iter().filter(|n| n.about().can.contains(&Can::Console)).collect() }
+
+    /// Switches the console to another network, whose plugin has the list.
+    fn api_open_net(&mut self, i: usize) {
+        let l = self.api_nets();
+        self.ui.set_api_nets(ModelRc::new(VecModel::from(l.iter().map(|n| n.label().into()).collect::<Vec<slint::SharedString>>())));
+        self.api_all = vec![];
+        self.api_list("");
+        let Some(net) = l.get(i).copied() else { return };
+        self.api_net = net;
+        self.ui.set_api_net(i as i32);
+        go(async move { Client::visitor(net, "")?.catalogue().await }, move |a, r| if a.api_net == net { match r { Ok(l) => { a.api_all = l; a.api_list("") } Err(e) => a.toast(&e.to_string()) } })
     }
 
     fn api_show(&mut self, e: Endpoint) {
@@ -1344,9 +1352,9 @@ impl App {
         f.extend(e.query.iter().map(|q| FormField { label: format!("?{q}").into(), ..Default::default() }));
         f.extend(e.body.iter().map(|b| FormField { label: b.trim_end_matches('*').into(), secret: secret(b), hint: if b.ends_with('*') { "Required" } else { "" }.into(), ..Default::default() }));
         if e.method != "GET" { f.push(FormField { label: "Whole body as JSON (replaces the fields above)".into(), ..Default::default() }) }
-        self.ui.set_api_title(e.title.into());
-        self.ui.set_api_method(e.method.into());
-        self.ui.set_api_path(e.path.into());
+        self.ui.set_api_title(e.title.as_str().into());
+        self.ui.set_api_method(e.method.as_str().into());
+        self.ui.set_api_path(e.path.as_str().into());
         self.ui.set_api_result("".into());
         self.ui.set_api_fields(ModelRc::new(VecModel::from(f)));
         self.api_open = Some(e);
@@ -1359,17 +1367,16 @@ impl App {
         let Some(mut path) = e.fill(&vals[..np]) else { return self.toast("Fill in the IDs first") };
         let q: Vec<String> = e.query.iter().zip(&vals[np..]).filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k}={}", rl_core::rest::seg(v))).collect();
         if !q.is_empty() { path = format!("{path}?{}", q.join("&")) }
-        let body = match build_body(&e.body, &vals[np + nq..], e.method) { Ok(b) => b, Err(m) => return self.toast(&m) };
+        let body = match build_body(&e.body, &vals[np + nq..], &e.method) { Ok(b) => b, Err(m) => return self.toast(&m) };
         let Some(c) = self.client(acc) else { return self.toast("Not connected yet") };
         self.ui.set_busy(true);
-        let m = reqwest::Method::from_bytes(e.method.as_bytes()).unwrap_or(reqwest::Method::GET);
-        go(async move { c.raw(m, &path, body).await }, |a, r| {
+        let m = e.method.clone();
+        go(async move { c.raw(&m, &path, body).await }, |a, r| {
             a.ui.set_busy(false);
             let mut t = match r {
                 Ok(serde_json::Value::Null) => "Done. The server sent no content.".to_string(),
                 Ok(v) => serde_json::to_string_pretty(&v).unwrap_or_default(),
-                Err(e) if e.body.is_null() => e.to_string(),
-                Err(e) => format!("Error {}: {e}\n\n{}", e.status, serde_json::to_string_pretty(&e.body).unwrap_or_default()),
+                Err(e) => e.to_string(),
             };
             if t.len() > 20_000 { let mut n = 20_000; while !t.is_char_boundary(n) { n -= 1 } t.truncate(n); t.push_str("\n…cut short") }
             a.ui.set_api_result(t.into());
@@ -1406,8 +1413,8 @@ impl App {
             "channel-menu" => { if !a.contains("|user:") { self.channel_menu(a) } }
             "server-menu" => self.server_menu(a),
             "server-add" => self.open_menu("", vec![
-                ("Join a server or channel", false, Box::new(|_| later(|x| x.pick_account_that("Join on which account?", |a| !matches!(a.cfg.net, Net::Plugin(_)) || a.state.online, |x, acc| if x.acc(acc).is_some_and(|a| matches!(a.cfg.net, Net::Plugin(_))) { x.open_form("Join a channel", "", "Join", false, &[("Channel", "")], Box::new(move |x, f| { let Some(c) = x.client(acc) else { return }; let n = f[0].clone(); go(async move { c.ask(Req::Join { name: n }).await }, move |a, r| match r { Ok(r) => a.plugin_says(Some(acc), "", r), Err(e) => a.toast(&e.to_string()) }) })) } else { x.open_form("Join a server", "", "Join", false, &[("Invite link or code", "")], Box::new(move |x, f| x.run(acc, "Joined", |c| async move { c.join(&f[0]).await }))) })))),
-                ("Create a server", false, Box::new(|_| later(|x| x.pick_account_that("Create it on which account?", |a| !matches!(a.cfg.net, Net::Plugin(_)), |x, acc| x.open_form("Create a server", "", "Create", false, &[("Name", "")], Box::new(move |x, f| x.run(acc, "Server created", |c| async move { c.create_server(f[0].trim()).await }))))))),
+                ("Join a server or channel", false, Box::new(|_| later(|x| x.pick_account_that("Join on which account?", |a| a.cfg.net.full() || a.state.online, |x, acc| if x.acc(acc).is_some_and(|a| !a.cfg.net.full()) { x.open_form("Join a channel", "", "Join", false, &[("Channel", "")], Box::new(move |x, f| { let Some(c) = x.client(acc) else { return }; let n = f[0].clone(); go(async move { c.ask(Req::Join { name: n }).await }, move |a, r| match r { Ok(r) => a.plugin_says(Some(acc), "", r), Err(e) => a.toast(&e.to_string()) }) })) } else { x.open_form("Join a server", "", "Join", false, &[("Invite link or code", "")], Box::new(move |x, f| x.run(acc, "Joined", |c| async move { c.join(&f[0]).await }))) })))),
+                ("Create a server", false, Box::new(|_| later(|x| x.pick_account_that("Create it on which account?", |a| a.cfg.net.full(), |x, acc| x.open_form("Create a server", "", "Create", false, &[("Name", "")], Box::new(move |x, f| x.run(acc, "Server created", |c| async move { c.create_server(f[0].trim()).await }))))))),
                 ("Sign in to another account", false, Box::new(|x| { x.act("add-reset", "", ""); x.ui.set_page("add".into()); x.ui.set_chat_open(true) })),
             ]),
             "friends" => { self.ui.set_page("friends".into()); self.ui.set_chat_open(true); self.render_people() }
@@ -1436,10 +1443,10 @@ impl App {
                 if first.is_some() { self.load(first) }
             }
             "send" => self.send(a),
-            "trouble" => if let Some((id, plug)) = self.troubled().map(|a| (a.id, matches!(a.cfg.net, Net::Plugin(_)).then(|| a.note.clone()))) {
+            "trouble" => if let Some((id, plug)) = self.troubled().map(|a| (a.id, (!a.cfg.net.full()).then(|| a.note.clone()))) {
                 match plug { Some(why) => self.plugin_account(id, &why), None => { self.settings_ui(); self.ui.set_page("settings".into()) } }
             },
-            "attach" if self.channel.as_ref().and_then(|c| self.acc(c.0)).is_some_and(|a| matches!(a.cfg.net, Net::Plugin(_))) => self.toast("This network can't take files"),
+            "attach" if self.channel.as_ref().and_then(|c| self.acc(c.0)).is_some_and(|a| !a.cfg.net.full()) => self.toast("This network can't take files"),
             "attach" => { self.picking = cfg!(target_os = "android"); platform::pick_files() }
             "drop-file" => { if let Ok(i) = a.parse::<usize>() { if i < self.files.len() { self.files.remove(i); } } self.render_chat() }
             "typed" => self.typed(a),
@@ -1463,13 +1470,13 @@ impl App {
             "search" => self.open_form("Search this channel", "", "Search", false, &[("Words", "")], Box::new(|x, f| {
                 let (Some((acc, ch)), t) = (x.channel.clone(), f[0].trim().to_string()) else { return };
                 if t.is_empty() { return }
-                let (Some(c), me) = (x.client(acc), x.acc(acc).map(|a| a.state.me.clone()).unwrap_or_default()) else { return };
-                go(async move { c.search(&ch, &t, &me).await }, move |a, r| a.results("Found".into(), acc, r))
+                let Some(c) = x.client(acc) else { return };
+                go(async move { c.search(&ch, &t).await }, move |a, r| a.results("Found".into(), acc, r))
             })),
             "pins" => {
                 let Some((acc, ch)) = self.channel.clone() else { return };
-                let (Some(c), me) = (self.client(acc), self.acc(acc).map(|a| a.state.me.clone()).unwrap_or_default()) else { return };
-                go(async move { c.pins(&ch, &me).await }, move |a, r| a.results("Pinned".into(), acc, r))
+                let Some(c) = self.client(acc) else { return };
+                go(async move { c.pins(&ch).await }, move |a, r| a.results("Pinned".into(), acc, r))
             }
             "close-list" => { self.list = None; self.cache.clear(); self.render_chat(); self.ui.invoke_to_end() }
             "status" => self.pick_account("Whose status?", |x, acc| {
@@ -1531,47 +1538,39 @@ impl App {
             "login" => {
                 if a.trim().is_empty() || b.is_empty() { return self.ui.set_add_note("Enter both fields".into()) }
                 let (user, pass) = (a.trim().to_string(), b.to_string());
-                let (n, http, host, net) = self.begin();
-                go(async move { match net {
-                            Net::Fluxer => { let i = rl_core::fluxer::discover(&http, Some(&host)).await?; rl_core::fluxer::login(&http, &i, &user, &pass).await }
-                    Net::Stoat => { let i = rl_core::stoat::discover(&http, Some(&host)).await?; rl_core::stoat::login(&http, &i, &user, &pass).await }
-                    Net::Plugin(_) => Err(rl_core::ApiError::local("")),
-                } }, move |a, r| a.finish_login(n, net, r))
+                let (n, host, net) = self.begin();
+                go(async move { Client::visitor(net, &host)?.login(&user, &pass).await }, move |a, r| a.finish_login(n, net, r))
             }
             "login-code" => {
                 let (code, ticket) = (a.replace(' ', ""), self.login.ticket.clone());
-                let (n, http, host, net) = self.begin();
-                go(async move { match net {
-                            Net::Fluxer => { let i = rl_core::fluxer::discover(&http, Some(&host)).await?; rl_core::fluxer::login_code(&http, &i, &ticket, &code).await }
-                    Net::Stoat => { let i = rl_core::stoat::discover(&http, Some(&host)).await?; rl_core::stoat::login_code(&http, &i, &ticket, &code).await }
-                    Net::Plugin(_) => Err(rl_core::ApiError::local("")),
-                } }, move |a, r| a.finish_login(n, net, r))
+                let (n, host, net) = self.begin();
+                go(async move { Client::visitor(net, &host)?.login_code(&ticket, &code).await }, move |a, r| a.finish_login(n, net, r))
             }
             "handoff" => {
-                let (n, http, host, net) = self.begin();
+                let (n, host, net) = self.begin();
                 go(async move {
-                    let i = rl_core::fluxer::discover(&http, Some(&host)).await?;
-                    let h = rl_core::fluxer::handoff_start(&http, &i).await?;
-                    let c = h.code.replace('-', "");
-                    let shown = if c.len() == 12 { format!("{}-{}", &c[..6], &c[6..]) } else { h.code.clone() };
+                    let v = Client::visitor(net, &host)?;
+                    let rl_core::Outcome::Handoff { code, secret, page, filled } = v.call(rl_core::Call::HandoffStart).await? else { return Err(rl_core::ApiError::local("This network has no codes to approve")) };
+                    let c = code.replace('-', "");
+                    let shown = if c.len() == 12 && c.is_ascii() { format!("{}-{}", &c[..6], &c[6..]) } else { code.clone() };
                     // Shown for typing on another device, so without the part before the name.
-                    let page = rl_core::fluxer::handoff_page(&i, None)?.trim_start_matches("https://").to_string();
-                    post(move |a| if a.login.serial == n { a.ui.set_add_code(shown.into()); a.ui.set_add_page(page.into()); a.ui.set_add_step(3) });
+                    let page = page.trim_start_matches("https://").to_string();
+                    post(move |a| if a.login.serial == n { a.login.page = filled; a.ui.set_add_code(shown.into()); a.ui.set_add_page(page.into()); a.ui.set_add_step(3) });
                     // Codes last five minutes.
                     for _ in 0..110 {
                         tokio::time::sleep(Duration::from_secs(3)).await;
-                        if let Some(l) = rl_core::fluxer::handoff_poll(&http, &i, &h).await? { return Ok(l) }
+                        if let Some(l) = v.logged(rl_core::Call::HandoffPoll { code: code.clone(), secret: secret.clone() }).await? { return Ok(l) }
                     }
                     Err(rl_core::ApiError::local("The code expired. Start again for a new one."))
                 }, move |a, r| { if r.is_err() && a.login.serial == n { a.ui.set_add_step(0) } a.finish_login(n, net, r) })
             }
             "open-web" => {
-                let (http, host, code) = (self.http.clone(), self.host.clone(), self.ui.get_add_code());
-                go(async move { rl_core::fluxer::discover(&http, Some(&host)).await }, move |a, r| match r.and_then(|i| rl_core::fluxer::handoff_page(&i, Some(&code))) { Ok(u) => platform::open_url(&u), Err(e) => a.toast(&e.to_string()) })
+                let u = self.login.page.clone();
+                if u.starts_with("https://") || u.starts_with("http://") { platform::open_url(&u) }
             }
             "copy" => { platform::copy(a); self.toast("Copied") }
             "account-edit" => if let Ok(id) = a.parse() {
-                if self.acc(id).is_some_and(|a| matches!(a.cfg.net, Net::Plugin(_))) { return self.plugin_account(id, "") }
+                if self.acc(id).is_some_and(|a| !a.cfg.net.full()) { return self.plugin_account(id, "") }
                 let n = self.acc(id).and_then(|x| x.state.users.get(&x.state.me)).map(|u| u.name().to_string()).unwrap_or_default();
                 self.open_form("Your display name", "Shown to everyone on this network.", "Save", false, &[("Name", &n)], Box::new(move |x, f| x.run(id, "Saved", |c| async move { c.set_display_name(f[0].trim()).await })))
             },
@@ -1621,18 +1620,24 @@ impl App {
             "add-more" => { let now = Self::read_fields(&self.ui.get_add_fields()); self.fill_fields(now, true) }
             "plugin-login" => self.plugin_login(),
             "reader-copy" => { platform::copy(&self.reading); self.toast("Copied") }
-            "console" => { self.ui.set_api_path("".into()); if let Some(x) = self.accs.first() { if !self.accs.iter().any(|a| a.cfg.net == self.api_net) && !matches!(x.cfg.net, Net::Plugin(_)) { self.api_net = x.cfg.net } } self.api_list(""); self.ui.set_page("console".into()) }
-            "api-net" => { self.api_net = if a == "0" { Net::Fluxer } else { Net::Stoat }; self.api_list("") }
+            "console" => {
+                self.ui.set_api_path("".into());
+                let l = self.api_nets();
+                let i = l.iter().position(|n| self.accs.iter().any(|a| a.cfg.net == *n)).unwrap_or(0);
+                self.api_open_net(i);
+                self.ui.set_page("console".into())
+            }
+            "api-net" => self.api_open_net(a.parse().unwrap_or(0)),
             "api-search" => self.api_list(a),
             "api-open" => if let Some(e) = a.parse::<usize>().ok().and_then(|i| self.api.get(i)).cloned() { self.api_show(e) },
             "api-close" => { self.ui.set_api_path("".into()); self.api_open = None }
             "api-send" => {
                 let Some(e) = self.api_open.clone() else { return };
-                let list: Vec<(u32, String)> = self.accs.iter().filter(|x| x.cfg.net == e.net).map(|x| (x.id, x.cfg.name.clone())).collect();
+                let list: Vec<(u32, String)> = self.accs.iter().filter(|x| x.cfg.net == self.api_net).map(|x| (x.id, x.cfg.name.clone())).collect();
                 let danger = e.method == "DELETE" || e.path.contains("delete") || e.path.contains("disable");
                 let ask = move |x: &mut App, acc: u32| if danger { x.open_form("Send this request?", "It removes something and may not be reversible.", "Send", true, &[], Box::new(move |x, _| x.api_send(acc))) } else { x.api_send(acc) };
                 match list.as_slice() {
-                    [] => self.toast(&format!("Sign in to {} first", e.net.label())),
+                    [] => self.toast(&format!("Sign in to {} first", self.api_net.label())),
                     [(id, _)] => ask(self, *id),
                     many => { let v = many.iter().map(|(id, n)| { let id = *id; let f: MenuFn = Box::new(move |x| ask(x, id)); (n.as_str(), false, f) }).collect(); self.open_menu("As which account?", v) }
                 }
@@ -1847,7 +1852,7 @@ fn swap(text: &str, mut names: Vec<(String, String)>) -> String {
 }
 
 /// Console fields to JSON. Anything that reads as JSON is sent as that, the rest as text.
-fn build_body(names: &[&str], vals: &[String], method: &str) -> Result<Option<serde_json::Value>, String> {
+fn build_body(names: &[String], vals: &[String], method: &str) -> Result<Option<serde_json::Value>, String> {
     if method == "GET" { return Ok(None) }
     if let Some(raw) = vals.get(names.len()).map(|v| v.trim()).filter(|v| !v.is_empty()) {
         return serde_json::from_str(raw).map(Some).map_err(|e| format!("The JSON has a mistake: {e}"));
@@ -1886,7 +1891,7 @@ mod tests {
     }
     #[test]
     fn console_bodies() {
-        let b = |v: &[&str]| build_body(&["name*", "count", "id"], &v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), "POST");
+        let b = |v: &[&str]| build_body(&["name*", "count", "id"].map(String::from), &v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), "POST");
         assert_eq!(b(&["x", "3", "1189375200000092608", ""]).unwrap().unwrap().to_string(), r#"{"count":3,"id":"1189375200000092608","name":"x"}"#);
         assert!(b(&["", "", "", ""]).is_err());
         assert_eq!(b(&["", "", "", "{\"a\":1}"]).unwrap().unwrap()["a"], 1);

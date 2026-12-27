@@ -1,7 +1,7 @@
 //! Joining calls, and everything the call screen does.
 
 use crate::{FilterRow, app::{go, post, rt, with, App, Call, MenuFn}, platform};
-use rl_core::{fluxer::StageChange, settings::Noise, ChannelKind, Event, Id, Net, StageRole, VoiceGrant};
+use rl_core::{StageChange, settings::Noise, ChannelKind, Event, Id, StageRole, VoiceGrant};
 use rl_voice::{Check, CheckEvent, Direct, Kind, Event as VEvent, Feed, Options, Voice};
 use std::{collections::{HashMap, HashSet}, sync::{atomic::{AtomicBool, Ordering}, Arc}, time::Duration};
 
@@ -49,11 +49,11 @@ impl App {
         let Some((_, ch)) = self.waiting_call.clone().filter(|c| c.0 == acc) else { return };
         let mic = self.call.as_ref().is_some_and(|c| !c.muted);
         self.end_call();
-        self.open_form("Connect directly?", "In this call your voice goes straight to the others, not through Fluxer. Everyone in it can find out your IP address, which shows roughly where you are.", "Join anyway", true, &[], Box::new(move |x, _| x.join_now(acc, ch, mic, true)));
+        self.open_form("Connect directly?", "In this call your voice goes straight to the others, not through a server. Everyone in it can find out your IP address, which shows roughly where you are.", "Join anyway", true, &[], Box::new(move |x, _| x.join_now(acc, ch, mic, true)));
     }
 
     pub fn start_voice(&mut self, acc: u32, g: VoiceGrant) {
-        let max_pixels = self.acc(acc).and_then(|a| Some(a.client.as_ref()?.video_limit(&a.state.me))).unwrap_or(0);
+        let max_pixels = g.max_pixels;
         // A moderator can move us, and a region change sends a new grant for the same call.
         let Some(call) = self.call.as_mut().filter(|c| c.acc == acc) else { return };
         self.waiting_call = None;
@@ -342,7 +342,7 @@ impl App {
     /// What can be done about someone's place on the stage. Fluxer refuses what our roles don't allow.
     pub fn stage_menu(&self, acc: u32, user: &str, v: &mut Vec<(&str, bool, MenuFn)>) {
         let Some(c) = self.call.as_ref().filter(|c| c.acc == acc) else { return };
-        let Some(a) = self.acc(acc).filter(|a| a.cfg.net == Net::Fluxer && a.state.channels.get(&c.channel).is_some_and(|c| c.kind == ChannelKind::Stage)) else { return };
+        let Some(a) = self.acc(acc).filter(|a| a.state.channels.get(&c.channel).is_some_and(|c| c.kind == ChannelKind::Stage)) else { return };
         let Some(role) = a.state.voice_in(&c.channel).iter().find(|x| x.user == user).map(|x| x.stage) else { return };
         let who = (user != a.state.me).then(|| user.to_string());
         let mut add = |l: &'static str, c: StageChange| { let w = who.clone(); v.push((l, false, Box::new(move |x| x.stage(w, c)))) };

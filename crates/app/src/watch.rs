@@ -33,9 +33,9 @@ pub fn start(dir: &Path, keys: &dyn KeyStore, key: Option<&[u8]>, show: fn(&str,
     };
     log::info!("watching {} accounts", list.len());
     crate::network::route_for(&set.connection, v.proxy());
-    // Networks from plugins stay with the app itself, which is kept awake for them. Two connections
-    // would throw each other out.
-    let list: Vec<Account> = list.into_iter().filter(|a| !matches!(a.net, rl_core::Net::Plugin(_))).collect();
+    crate::plugins::load_networks(dir, &set.plugins);
+    // Where two connections would throw each other out, the app itself is kept awake instead.
+    let list: Vec<Account> = list.into_iter().filter(|a| a.net.about().parallel).collect();
     if list.is_empty() { return Watch::Nothing }
     *RUNNING.lock().unwrap() = list.into_iter().map(|a| rt().spawn(watch(a, show))).collect();
     Watch::Running
@@ -45,11 +45,10 @@ pub fn stop() { RUNNING.lock().unwrap().drain(..).for_each(|t| t.abort()) }
 
 async fn watch(a: Account, show: fn(&str, &str)) {
     let (tx, mut rx) = unbounded_channel();
-    let origin = Some(a.origin.as_str()).filter(|o| !o.is_empty());
     let mut wait = 5;
     // Dropping the client closes its connection.
     let _client = loop {
-        match Client::connect(a.net, origin, a.token.clone(), tx.clone()).await {
+        match Client::connect(a.net, &a.origin, &a.token, tx.clone()) {
             Ok(c) => break c,
             Err(e) => log::warn!("{}: {e}", a.net.label()),
         }
@@ -94,7 +93,7 @@ mod tests {
         let mut v = Vault::new(&dir);
         let _ = v.open(&Open, None);
         v.set_finger(&Open, &v.finger_key(), b"x", &[]).unwrap();
-        v.save(&[Account { net: Net::Fluxer, origin: String::new(), token: "t".into(), name: "n".into() }]).unwrap();
+        v.save(&[Account { net: Net::FLUXER, origin: String::new(), token: "t".into(), name: "n".into() }]).unwrap();
         assert_eq!(start(&dir, &Open, None, |_, _| {}), Watch::Locked);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -107,7 +106,7 @@ mod tests {
         let acc = |net, origin: &str, token: &str| Account { net, origin: origin.into(), token: token.into(), name: "dave".into() };
         let mut v = Vault::new(&dir);
         let _ = v.open(&Open, None);
-        v.save(&[acc(Net::Fluxer, "http://127.0.0.1:9100", "flx_good"), acc(Net::Stoat, "http://127.0.0.1:9200", "st_good")]).unwrap();
+        v.save(&[acc(Net::FLUXER, "http://127.0.0.1:9100", "flx_good"), acc(Net::STOAT, "http://127.0.0.1:9200", "st_good")]).unwrap();
         assert_eq!(start(&dir, &Open, None, |t, b| SEEN.lock().unwrap().push((t.into(), b.into()))), Watch::Running);
         std::thread::sleep(Duration::from_secs(4));
         let say = |user: &str, channel: &str, text: &str| assert!(std::process::Command::new("curl").args(["-s", "-XPOST", "localhost:9100/say", "-d", &serde_json::json!({"user": user, "channel": channel, "text": text}).to_string()]).status().unwrap().success());

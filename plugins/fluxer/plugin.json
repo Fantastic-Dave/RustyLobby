@@ -1,0 +1,23 @@
+{
+  "api": 1,
+  "id": "fluxer",
+  "name": "Fluxer",
+  "version": "1.0.0",
+  "author": "Rusty Lobby",
+  "about": "Servers, private messages, voice, video and stages on Fluxer, or on a server of your own that runs it.",
+  "permissions": { "web": ["account", "*.fluxer.com", "*.fluxer.app", "*.fluxer.gg", "*.fluxer.media"] },
+  "network": {
+    "tag": "F",
+    "colour": "#3f6fd8",
+    "full": true,
+    "parallel": true,
+    "ids": "snowflake:1420070400000",
+    "discover": ["/.well-known/fluxer"],
+    "login": "Email or username",
+    "handoff": true,
+    "role_mark": "<@&{id}>",
+    "emoji_mark": "<{a}:{name}:{id}>",
+    "emoji_key": "{name}:{id}",
+    "can": ["reply", "react", "edit", "delete", "typing", "search", "dm", "topic", "kick", "ban", "block", "friend", "profile", "status", "nick", "join", "leave", "leave_channel", "files", "voice", "stage", "poll", "thread", "save", "console"]
+  }
+}

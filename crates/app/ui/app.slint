@@ -263,6 +263,11 @@ export component App inherits Window {
 
     // Signing in to a network from a plugin
     in property <[string]> add-nets;
+    /// 0: password or a code to approve. 1: password. 2: the fields its plugin asks for. 3: nothing to sign in to.
+    in property <int> add-kind;
+    in property <string> add-login;
+    in property <string> add-name;
+    in property <[string]> api-nets;
     in property <string> add-about;
     in-out property <[FormField]> add-fields;
     in property <bool> add-more;
@@ -542,7 +547,7 @@ export component App inherits Window {
                             height: ceil(root.add-nets.length / per) * 48px - 8px;
                             for n[i] in root.add-nets: Btn { x: mod(i, nets.per) * (nets.cw + 8px); y: floor(i / nets.per) * 48px; width: nets.cw; height: 40px; text: n; primary: root.add-net == i; clicked => { root.act("add-net", i, ""); } }
                         }
-                        if root.add-net > 1: VerticalLayout {
+                        if root.add-kind == 2: VerticalLayout {
                             spacing: 12px;
                             if root.add-about != "": Text { text: root.add-about; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
                             for f in root.add-fields: FieldRow { f: f; value <=> f.value; pick => { root.act("field-pick", "add", f.id); } accepted => { root.act("plugin-login", "", ""); } }
@@ -550,17 +555,17 @@ export component App inherits Window {
                             Btn { text: "Connect"; primary: true; clicked => { root.act("plugin-login", "", ""); } }
                         }
                         if root.add-net == 0 && root.accounts.length == 0 && root.add-step == 0: Btn { text: "More networks and plugins"; clicked => { root.act("plugins", "", ""); } }
-                        if root.add-net < 2 && root.add-step == 0: VerticalLayout {
+                        if root.add-kind < 2 && root.add-step == 0: VerticalLayout {
                             spacing: 12px;
-                            if root.add-net == 0: VerticalLayout { spacing: 6px;
+                            if root.add-kind == 0: VerticalLayout { spacing: 6px;
                                 Btn { text: "Sign in with your browser"; primary: true; enabled: !root.busy; clicked => { root.act("handoff", host.value, ""); } }
-                                Text { text: "Opens Fluxer in your browser, here or on another device. Works with passkeys and single sign-on, and your password never touches this app."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; horizontal-alignment: center; }
+                                Text { text: "Opens " + root.add-name + " in your browser, here or on another device. Works with passkeys and single sign-on, and your password never touches this app."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; horizontal-alignment: center; }
                                 Text { text: "or use your password"; color: Theme.muted; font-size: Theme.small; horizontal-alignment: center; height: 26px; vertical-alignment: bottom; }
                             }
-                            em := Field { label: root.add-net == 0 ? "Email or username" : "Email"; accepted => { pw.focus(); } }
+                            em := Field { label: root.add-login; accepted => { pw.focus(); } }
                             pw := Field { label: "Password"; secret: true; accepted => { root.act("login", em.value, self.value); } }
-                            host := Field { label: "Own server (optional)"; hint: root.add-net == 0 ? "chat.example.com" : "stoat.example.com"; edited(t) => { root.act("host", t, ""); } }
-                            Btn { text: root.busy ? "Signing in…" : "Sign in"; primary: root.add-net == 1; enabled: !root.busy; clicked => { root.act("login", em.value, pw.value); pw.value = ""; } }
+                            host := Field { label: "Own server (optional)"; hint: "chat.example.com"; edited(t) => { root.act("host", t, ""); } }
+                            Btn { text: root.busy ? "Signing in…" : "Sign in"; primary: root.add-kind == 1; enabled: !root.busy; clicked => { root.act("login", em.value, pw.value); pw.value = ""; } }
                         }
                         if root.add-step == 1: VerticalLayout {
                             spacing: 12px;
@@ -571,14 +576,14 @@ export component App inherits Window {
                         if root.add-step == 2: VerticalLayout {
                             spacing: 12px;
                             Text { text: "Check your email"; color: Theme.text; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
-                            Text { text: "Fluxer sent a link because this is a new place to sign in from. Open it and this screen carries on by itself."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+                            Text { text: root.add-name + " sent a link because this is a new place to sign in from. Open it and this screen carries on by itself."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
                             Btn { text: "Start again"; clicked => { root.act("add-reset", "", ""); } }
                         }
                         if root.add-step == 3: VerticalLayout {
                             spacing: 12px;
-                            Text { text: "Open Fluxer below and sign in the way you always do, passkeys included. Then check that it shows this code and press Sign in there. This app does the rest."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+                            Text { text: "Open " + root.add-name + " below and sign in the way you always do, passkeys included. Then check that it shows this code and press Sign in there. This app does the rest."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
                             Rectangle { height: 64px; border-radius: 10px; background: Theme.card; Text { text: root.add-code; color: Theme.text; font-size: 26px; font-weight: 800; letter-spacing: 2px; } }
-                            HorizontalLayout { spacing: 8px; Btn { text: "Copy code"; horizontal-stretch: 1; clicked => { root.act("copy", root.add-code, ""); } } Btn { text: "Open Fluxer"; primary: true; horizontal-stretch: 1; clicked => { root.act("open-web", "", ""); } } }
+                            HorizontalLayout { spacing: 8px; Btn { text: "Copy code"; horizontal-stretch: 1; clicked => { root.act("copy", root.add-code, ""); } } Btn { text: "Open " + root.add-name; primary: true; horizontal-stretch: 1; clicked => { root.act("open-web", "", ""); } } }
                             Text { text: "Signed in on another device? Go to " + root.add-page + " there and type the code. It lasts 5 minutes."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; horizontal-alignment: center; }
                             Btn { text: "Start again"; clicked => { root.act("add-reset", "", ""); } }
                         }
@@ -715,7 +720,7 @@ export component App inherits Window {
                 Header { title: "API console"; back => { root.act("back-settings", "", ""); } }
                 if root.api-path == "": VerticalLayout {
                     vertical-stretch: 1; padding: 12px; padding-top: 0px; spacing: 8px;
-                    HorizontalLayout { spacing: 8px; Btn { text: "Fluxer"; primary: root.api-net == 0; horizontal-stretch: 1; clicked => { root.act("api-net", "0", ""); } } Btn { text: "Stoat"; primary: root.api-net == 1; horizontal-stretch: 1; clicked => { root.act("api-net", "1", ""); } } }
+                    HorizontalLayout { spacing: 8px; for n[i] in root.api-nets: Btn { text: n; primary: root.api-net == i; horizontal-stretch: 1; clicked => { root.act("api-net", i, ""); } } }
                     Text { text: "If someone asked you to open this page and send something, it's a scam. It can hand over your account."; color: Theme.warn; font-size: Theme.small; wrap: word-wrap; }
                     Field { hint: "Search " + root.api-count + " requests"; edited(t) => { root.act("api-search", t, ""); } }
                     ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; VerticalLayout { alignment: start; spacing: 2px;

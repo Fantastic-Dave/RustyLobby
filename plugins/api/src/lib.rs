@@ -1,6 +1,8 @@
 //! Everything that passes between Rusty Lobby and a plugin, as JSON. A plugin is told things with
 //! [`In`] and asks for things with [`Op`]. New fields always have a default, so old plugins keep working.
 
+pub mod full;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -37,6 +39,9 @@ pub struct Permissions {
     pub connect: Vec<String>,
     /// Sees every message that arrives or is sent, on every network.
     pub messages: bool,
+    /// Servers it may ask for things over HTTPS, such as `api.example.com` or `*.example.com`, or
+    /// `account` for the one the person enters and those it names in turn.
+    pub web: Vec<String>,
     /// Keeps files in a folder of its own.
     pub files: bool,
     pub notify: bool,
@@ -54,6 +59,24 @@ pub struct Network {
     pub fields: Vec<Field>,
     /// What this network can do, from [`Can`]. Everything else is left out of the menus.
     pub can: Vec<Can>,
+    /// Speaks [`full`], and has everything the app can do unless `can` leaves it out.
+    pub full: bool,
+    /// Works when it's signed in twice, so Android's small background service can take over from the app.
+    pub parallel: bool,
+    /// How to read the time from a message's ID: `millis` for the first 13 digits, `ulid`, or
+    /// `snowflake:` and the Unix milliseconds it counts from.
+    pub ids: String,
+    /// Paths on the person's own server that name its other servers.
+    pub discover: Vec<String>,
+    /// Shows its sign-in as an email or user name with a password, and what the first is called.
+    pub login: String,
+    /// How a role, and a custom emoji in text and as a reaction, are written: `<@&{id}>`,
+    /// `<{a}:{name}:{id}>`, `{name}:{id}`. `{a}` is an `a` when it moves.
+    pub role_mark: String,
+    pub emoji_mark: String,
+    pub emoji_key: String,
+    /// Offers signing in by approving a code on another device.
+    pub handoff: bool,
     /// `/` commands offered while typing.
     pub commands: Vec<Command>,
 }
@@ -62,6 +85,8 @@ pub struct Network {
 #[serde(rename_all = "snake_case")]
 pub enum Can {
     Reply, React, Edit, Delete, Typing, Search, Dm, Topic, Kick, Ban, Block, Friend, Profile, Status, Nick, Join, Leave, LeaveChannel,
+    // These need a full network.
+    Files, Voice, Stage, Poll, Thread, Save, Console,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -127,6 +152,22 @@ pub struct Menu {
     /// Asked for first.
     pub form: Vec<Field>,
 }
+
+/// What goes along with [`Op::Http`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Body {
+    Json(serde_json::Value),
+    /// A form: plain fields, then files the app was given to send, by the name of their field.
+    Form { fields: Vec<(String, String)>, files: Vec<(String, u32)> },
+}
+
+/// Big things come to a plugin as they are, not wrapped in JSON. They start with one of these instead
+/// of `{`, then the connection or request as four bytes, little end first.
+pub const RAW_DATA: u8 = 1;
+/// Two more bytes hold the status, and the rest is the answer. Status 0 means it never got there, and
+/// the rest says why.
+pub const RAW_HTTP: u8 = 2;
 
 // ---------------------------------------------------------------- the world
 
@@ -230,6 +271,8 @@ pub enum In {
     /// Base64, because networks don't promise to send text.
     Data { conn: u32, data: String },
     Closed { conn: u32, why: String },
+    /// From [`Op::Solve`].
+    Solved { id: u32, answer: Option<String> },
     /// Answer with [`Op::Answer`], now or later.
     Ask { id: u64, req: Req },
     /// For plugins with the `messages` permission.
@@ -291,6 +334,8 @@ pub enum Req {
     Profile { user: String },
     Status { presence: Presence, text: String },
     Nick { name: String },
+    /// Only for a network that is [`full`].
+    Full { call: full::Call },
     /// Something from [`Manifest::menus`].
     Menu { id: String, target: Target, values: Values },
 }
@@ -322,6 +367,13 @@ pub enum Op {
     Timer { id: u32, ms: u64 },
     /// `pin`: accept exactly the certificate with this SHA-256 fingerprint.
     Connect { conn: u32, host: String, port: u16, tls: bool, pin: String },
+    /// An HTTPS request. What comes back is a [`RAW_HTTP`]. Short rate limits are waited out first.
+    Http { id: u32, method: String, url: String, headers: Vec<(String, String)>, body: Option<Body> },
+    /// A WebSocket. What it says comes as [`RAW_DATA`].
+    Socket { conn: u32, url: String },
+    WriteText { conn: u32, text: String },
+    /// An ALTCHA proof of work, which would take ages in here.
+    Solve { id: u32, challenge: serde_json::Value },
     /// Base64.
     Write { conn: u32, data: String },
     Close { conn: u32 },
@@ -338,6 +390,8 @@ pub enum Op {
     DeleteFile { file: String },
     // These give something back straight away.
     Now,
+    /// `os` and whether it's `mobile`.
+    Device,
     Random { bytes: u32 },
     Get { key: String },
     /// Minutes to add to UTC for the person's own clock at `time`.
@@ -355,6 +409,7 @@ pub enum Answer {
     Page { messages: Vec<Message>, users: Vec<User>, end: bool },
     Open { channel: String },
     Toast { text: String },
+    Full { reply: Box<full::Outcome> },
     /// A page of text to read.
     Text { title: String, text: String },
     /// A list to choose from.
@@ -393,6 +448,9 @@ pub enum Ev {
     /// Replaces [`Network::can`] for this account.
     Can { can: Vec<Can> },
     Toast { text: String },
+    /// Everything there is, from a network that is [`full`]. Replaces what was known.
+    World { world: Box<full::World> },
+    Full { event: Box<full::Event> },
     /// Something was answered later than its question, such as a list.
     Show { answer: Answer },
 }

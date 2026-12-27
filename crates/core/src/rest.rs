@@ -1,6 +1,6 @@
 //! HTTP shared by both networks: auth header, rate-limit waits, readable errors.
 
-use reqwest::{header::HeaderMap, Method, RequestBuilder, Response};
+use reqwest::{RequestBuilder, Response};
 use serde_json::Value;
 use std::{fmt, time::Duration};
 
@@ -25,7 +25,7 @@ impl fmt::Display for ApiError {
         if !self.message.is_empty() {
             f.write_str(&self.message)
         } else if !self.code.is_empty() {
-            f.write_str(&words(&self.code))
+            f.write_str(&self.code)
         } else {
             write!(f, "The server answered with error {}", self.status)
         }
@@ -44,11 +44,10 @@ impl From<reqwest::Error> for ApiError {
 
 pub type Socket = tokio_tungstenite::WebSocketStream<rl_net::Stream>;
 
-/// Opens a live connection. `base` is what the server published, which usually has no path. That needs
-/// at least a `/`, or the request is malformed and every real server turns it down.
-pub async fn socket(base: &str, query: &str, tag: &str) -> std::result::Result<Socket, Box<dyn std::error::Error + Send + Sync>> {
+/// Opens a live connection.
+pub async fn socket(address: &str, tag: &str) -> std::result::Result<Socket, Box<dyn std::error::Error + Send + Sync>> {
     use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue, Error};
-    let u = socket_url(base, query)?;
+    let u = url::Url::parse(address)?;
     let mut r = u.as_str().into_client_request()?;
     r.headers_mut().insert("User-Agent", HeaderValue::from_static(AGENT));
     let host = u.host_str().ok_or("no server in the address")?;
@@ -65,40 +64,7 @@ pub async fn socket(base: &str, query: &str, tag: &str) -> std::result::Result<S
     }
 }
 
-fn socket_url(base: &str, query: &str) -> std::result::Result<url::Url, url::ParseError> {
-    let mut u = url::Url::parse(base)?;
-    let q = match u.query() { Some(old) if !old.is_empty() => format!("{old}&{query}"), _ => query.into() };
-    u.set_query(Some(&q));
-    Ok(u)
-}
-
-/// `MISSING_PERMISSIONS` or `MissingPermission` to "Missing permission(s)".
-fn words(code: &str) -> String {
-    let mut out = String::new();
-    let snake = code.contains('_');
-    for (i, c) in code.chars().enumerate() {
-        if c == '_' {
-            out.push(' ');
-        } else if i > 0 && !snake && c.is_uppercase() {
-            out.push(' ');
-            out.extend(c.to_lowercase());
-        } else if i > 0 {
-            out.extend(c.to_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 pub type Result<T> = std::result::Result<T, ApiError>;
-
-#[derive(Clone)]
-pub struct Rest {
-    pub http: reqwest::Client,
-    pub base: String,
-    pub(crate) headers: HeaderMap,
-}
 
 /// Tells accounts apart without giving anything away.
 pub fn tag(token: &str) -> String {
@@ -142,54 +108,33 @@ fn build(tag: &str, redirect: reqwest::redirect::Policy) -> reqwest::Client {
         .expect("TLS setup")
 }
 
-impl Rest {
-    pub fn new(http: reqwest::Client, base: &str, headers: &[(&'static str, &str)]) -> Result<Self> {
-        let mut map = HeaderMap::new();
-        for (k, v) in headers {
-            let mut v = reqwest::header::HeaderValue::from_str(v).map_err(|_| ApiError::local("The session token has characters that can't be sent"))?;
-            v.set_sensitive(true);
-            map.insert(*k, v);
-        }
-        Ok(Rest { http, base: base.trim_end_matches('/').to_string(), headers: map })
-    }
+pub(crate) fn part(f: crate::FilePart) -> Result<reqwest::multipart::Part> {
+    reqwest::multipart::Part::bytes(f.data).file_name(f.name).mime_str(&f.mime).map_err(ApiError::from)
+}
 
-    pub fn req(&self, method: Method, path: &str) -> RequestBuilder {
-        self.http.request(method, format!("{}{path}", self.base)).headers(self.headers.clone())
-    }
-
-    /// Sends, waiting out rate limits. Multipart bodies can't be replayed and are tried once.
-    pub async fn send(&self, req: RequestBuilder) -> Result<Value> {
-        let mut tries = 0;
-        let mut req = req;
-        loop {
-            let again = req.try_clone();
-            let res = req.send().await?;
-            if res.status().as_u16() == 429 && tries < 3 {
-                if let Some(next) = again {
-                    let wait = retry_after(res).await;
-                    if wait <= 30.0 {
-                        tokio::time::sleep(Duration::from_secs_f64(wait)).await;
-                        tries += 1;
-                        req = next;
-                        continue;
-                    }
-                }
-                return Err(ApiError { status: 429, code: "RATE_LIMITED".into(), message: "You're doing that too fast. Try again in a moment.".into(), body: Value::Null });
+/// Sends, waiting out rate limits. Forms with files can't be repeated and are tried once.
+pub(crate) async fn send(mut req: RequestBuilder, most: usize) -> Result<(u16, Vec<u8>)> {
+    let mut tries = 0;
+    loop {
+        let again = req.try_clone();
+        let mut res = req.send().await?;
+        let status = res.status().as_u16();
+        if status == 429 && tries < 3 {
+            if let Some(next) = again {
+                let wait = retry_after(res).await;
+                if wait > 30.0 { return Ok((429, vec![])) }
+                tokio::time::sleep(Duration::from_secs_f64(wait)).await;
+                tries += 1;
+                req = next;
+                continue;
             }
-            return parse(res).await;
         }
-    }
-
-    pub async fn get(&self, path: &str) -> Result<Value> {
-        self.send(self.req(Method::GET, path)).await
-    }
-
-    pub async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
-        let mut r = self.req(method, path);
-        if let Some(b) = body {
-            r = r.json(&b);
+        let mut raw = vec![];
+        while let Some(c) = res.chunk().await? {
+            if raw.len() + c.len() > most { return Err(ApiError::local("The server's answer was too large")) }
+            raw.extend_from_slice(&c);
         }
-        self.send(r).await
+        return Ok((status, raw));
     }
 }
 
@@ -199,26 +144,6 @@ async fn retry_after(res: Response) -> f64 {
     // Fluxer sends seconds, Stoat milliseconds under the same name.
     let secs = head.or_else(|| body["retry_after"].as_f64().map(|v| if v > 120.0 { v / 1000.0 } else { v })).unwrap_or(1.0);
     secs.max(0.25) + 0.05
-}
-
-async fn parse(res: Response) -> Result<Value> {
-    let status = res.status();
-    // Far beyond any real answer; stops a hostile server from filling memory.
-    const LIMIT: usize = 64 << 20;
-    let mut res = res;
-    let mut raw = vec![];
-    while let Some(c) = res.chunk().await? {
-        if raw.len() + c.len() > LIMIT { return Err(ApiError::local("The server's answer was too large")) }
-        raw.extend_from_slice(&c);
-    }
-    let text = String::from_utf8_lossy(&raw).into_owned();
-    let body: Value = if text.is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text)) };
-    if status.is_success() {
-        return Ok(body);
-    }
-    let code = body["code"].as_str().or(body["type"].as_str()).unwrap_or_default().to_string();
-    let message = body["errors"][0]["message"].as_str().or(body["message"].as_str()).unwrap_or_default().to_string();
-    Err(ApiError { status: status.as_u16(), code, message, body })
 }
 
 /// Escapes one path segment.
@@ -238,10 +163,6 @@ pub fn seg(s: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn live_addresses_always_have_a_path() {
-        for (base, want) in [("wss://events.stoat.chat", "wss://events.stoat.chat/?v=1"), ("wss://a.b/ws", "wss://a.b/ws?v=1"), ("wss://a.b?x=2", "wss://a.b/?x=2&v=1")] { assert_eq!(socket_url(base, "v=1").unwrap().as_str(), want) }
-    }
     /// A server that sends people elsewhere must not take the token along.
     #[tokio::test]
     async fn redirects_never_carry_the_token() {
@@ -253,36 +174,13 @@ mod tests {
             let _ = s.read(&mut [0; 4096]).await;
             let _ = s.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{pb}/steal\r\nContent-Length: 0\r\n\r\n").as_bytes()).await;
         });
-        let r = Rest::new(http_client("t"), &format!("http://127.0.0.1:{pa}"), &[("X-Session-Token", "secret")]).unwrap();
-        assert!(r.get("/x").await.is_err());
+        let r = send(http_client("t").get(format!("http://127.0.0.1:{pa}/x")).header("X-Session-Token", "secret"), 1000).await.unwrap();
+        assert_eq!(r.0, 302);
         assert!(tokio::time::timeout(Duration::from_millis(300), b.accept()).await.is_err(), "the other server was contacted");
-    }
-    #[test]
-    fn codes_read_as_words() {
-        assert_eq!(words("MISSING_PERMISSIONS"), "Missing permissions");
-        assert_eq!(words("InvalidCredentials"), "Invalid credentials");
     }
     #[test]
     fn segments_cannot_escape_their_path() {
         assert_eq!(seg("../a?b#c"), "..%2Fa%3Fb%23c");
         assert_eq!(seg("👍"), "%F0%9F%91%8D");
-    }
-
-    /// The real services, without signing in. Says nothing but hello, and needs the internet.
-    #[tokio::test]
-    #[ignore]
-    async fn real_servers_answer() {
-        use futures_util::StreamExt;
-        rl_net::set_route(rl_net::Route::system());
-        let http = http_client("t");
-        let f = crate::fluxer::discover(&http, None).await.expect("Fluxer's address");
-        println!("{f:?}");
-        let mut s = socket(&f.gateway, "v=1&encoding=json", "t").await.expect("Fluxer's live connection");
-        let hello = tokio::time::timeout(Duration::from_secs(15), s.next()).await.expect("in time").expect("a message").expect("readable").into_text().unwrap();
-        println!("{hello}");
-        assert_eq!(serde_json::from_str::<Value>(&hello).unwrap()["op"], 10);
-        let t = crate::stoat::discover(&http, None).await.expect("Stoat's address");
-        println!("{t:?}");
-        socket(&t.ws, "version=1&format=json", "t").await.expect("Stoat's live connection");
     }
 }

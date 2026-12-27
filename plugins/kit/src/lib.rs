@@ -5,6 +5,9 @@
 
 pub use rl_plugin_api as api;
 pub use rl_plugin_api::*;
+pub use serde_json::{from_str, json, Value};
+
+pub mod web;
 
 pub trait Plugin {
     fn start(settings: Values, account: Option<Values>) -> Self where Self: Sized;
@@ -52,6 +55,11 @@ pub mod host {
     pub fn timer(id: u32, ms: u64) { call(&Op::Timer { id, ms }); }
     pub fn connect(conn: u32, host: &str, port: u16, tls: bool, pin: &str) { call(&Op::Connect { conn, host: host.into(), port, tls, pin: pin.into() }); }
     pub fn write(conn: u32, data: &[u8]) { call(&Op::Write { conn, data: B64.encode(data) }); }
+    pub fn write_text(conn: u32, text: &str) { call(&Op::WriteText { conn, text: text.into() }); }
+    /// Easier through [`crate::web`].
+    pub fn http(id: u32, method: &str, url: &str, headers: &[(String, String)], body: Option<Body>) { call(&Op::Http { id, method: method.into(), url: url.into(), headers: headers.to_vec(), body }); }
+    pub fn socket(conn: u32, url: &str) { call(&Op::Socket { conn, url: url.into() }); }
+    pub fn solve(id: u32, challenge: &serde_json::Value) { call(&Op::Solve { id, challenge: challenge.clone() }); }
     pub fn close(conn: u32) { call(&Op::Close { conn }); }
     pub fn log(text: &str) { call(&Op::Log { text: text.into() }); }
     pub fn notify(title: &str, text: &str) { call(&Op::Notify { title: title.into(), text: text.into() }); }
@@ -66,6 +74,8 @@ pub mod host {
     pub fn tail(file: &str, max: u32) -> String { call(&Op::Tail { file: file.into(), max }).as_str().unwrap_or_default().into() }
     /// Unix milliseconds.
     pub fn now() -> i64 { call(&Op::Now).as_i64().unwrap_or_default() }
+    /// The system's name, and whether it's a phone.
+    pub fn device() -> (String, bool) { let d = call(&Op::Device); (d["os"].as_str().unwrap_or("Linux").into(), d["mobile"] == true) }
     pub fn offset(time: i64) -> i64 { call(&Op::Offset { time }).as_i64().unwrap_or_default() }
     pub fn random(bytes: u32) -> Vec<u8> { decode(call(&Op::Random { bytes }).as_str().unwrap_or_default()) }
 
@@ -125,13 +135,61 @@ pub fn date(ms: i64) -> (i64, i64, i64, i64, i64, i64) {
     (yoe + era * 400 + (m <= 2) as i64, m, doy - (153 * mp + 2) / 5 + 1, s / 3600, s / 60 % 60, s % 60)
 }
 
+/// `2026-01-02T03:04:05.678Z` or with `+01:00` at the end, to Unix milliseconds.
+pub fn parse_date(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    let n = |r: std::ops::Range<usize>| s.get(r).filter(|x| x.bytes().all(|b| b.is_ascii_digit())).and_then(|x| x.parse::<i64>().ok());
+    let (y, m, d, h, mi, se) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    let mut i = 19;
+    let mut ms = 0;
+    if b.get(19) == Some(&b'.') {
+        i = 20;
+        let mut unit = 100;
+        while let Some(c) = b.get(i).filter(|c| c.is_ascii_digit()) { ms += (c - b'0') as i64 * unit; unit /= 10; i += 1 }
+    }
+    let zone = match b.get(i)? { b'Z' | b'z' => 0, c @ (b'+' | b'-') => (n(i + 1..i + 3)? * 60 + n(i + 4..i + 6)?) * if *c == b'-' { -1 } else { 1 }, _ => return None };
+    // Days since 1970, counting years from March.
+    let (y, m2) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * m2 + 2) / 5 + d - 1 - 719_468;
+    Some(((days * 24 + h) * 60 + mi - zone) * 60_000 + se * 1000 + ms)
+}
+
+/// The other way round.
+pub fn write_date(ms: i64) -> String { let (y, m, d, h, mi, s) = date(ms); format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{:03}Z", ms.rem_euclid(1000)) }
+
+/// Takes out invisible characters and those that turn text around, which make a file name look like another.
+pub fn plain(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\u{00ad}')).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dates_survive_both_ways() {
+        use super::*;
+        assert_eq!(parse_date("2016-07-30T23:54:10.259Z"), Some(1_469_922_850_259));
+        assert_eq!(parse_date("2026-12-27T19:05:00.5+01:00"), parse_date("2026-12-27T18:05:00.500000Z"));
+        for t in [0, 951_782_400_123, 1_703_980_800_000, 4_102_444_799_999] { assert_eq!(parse_date(&write_date(t)), Some(t)) }
+        for bad in ["", "yesterday", "2026-12-27", "2026-12-27T19:05:00"] { assert_eq!(parse_date(bad), None, "{bad}") }
+    }
+}
+
 #[doc(hidden)]
 pub fn run<P: Plugin>(slot: &mut Option<P>, raw: &[u8]) {
+    if raw.first().is_some_and(|b| *b < b' ') { web::raw(raw); return web::turn() }
+    act(slot, raw);
+    web::turn()
+}
+
+fn act<P: Plugin>(slot: &mut Option<P>, raw: &[u8]) {
     let Ok(i) = serde_json::from_slice::<In>(raw) else { return host::log("a message from the app wasn't understood") };
     if let In::Start { settings, account } = i { *slot = Some(P::start(settings, account)); return }
+    if web::takes(&i) { return }
     let Some(p) = slot else { return };
     match i {
-        In::Start { .. } => {}
+        In::Start { .. } | In::Solved { .. } => {}
         In::Settings { settings } => p.settings(settings),
         In::Timer { id } => p.timer(id),
         In::Opened { conn } => p.opened(conn),

@@ -1,5 +1,7 @@
 use std::{env, path::PathBuf, process::Command};
 
+const PLUGINS: [&str; 4] = ["fluxer", "stoat", "irc", "logger"];
+
 fn main() {
     let c = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
     slint_build::compile_with_config("ui/app.slint", c).expect("the interface compiles");
@@ -21,15 +23,15 @@ fn main() {
 fn plugins() {
     let src = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../plugins");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    for d in ["api/src", "kit/src", "irc/src", "irc/plugin.json", "logger/src", "logger/plugin.json", "Cargo.toml", "Cargo.lock"] { println!("cargo:rerun-if-changed={}", src.join(d).display()) }
+    for d in ["api/src", "kit/src", "fluxer", "stoat", "irc", "logger", "Cargo.toml", "Cargo.lock"] { println!("cargo:rerun-if-changed={}", src.join(d).display()) }
     // Already built elsewhere, for a toolchain without the wasm target.
     println!("cargo:rerun-if-env-changed=RL_PLUGINS");
     if let Some(d) = env::var_os("RL_PLUGINS").map(PathBuf::from) {
-        for p in ["irc.wasm", "logger.wasm"] { std::fs::copy(d.join(p), out.join(p)).expect("RL_PLUGINS holds the plugins"); }
+        for p in PLUGINS { let p = format!("{p}.wasm"); std::fs::copy(d.join(&p), out.join(&p)).expect("RL_PLUGINS holds the plugins"); }
         return;
     }
     let mut c = Command::new(env::var("CARGO").unwrap());
-    c.current_dir(&src).args(["build", "--release", "--locked", "--target", "wasm32-unknown-unknown", "-p", "irc", "-p", "logger", "--target-dir"]).arg(out.join("plugins"));
+    c.current_dir(&src).args(["build", "--release", "--locked", "--target", "wasm32-unknown-unknown"]).args(PLUGINS.iter().flat_map(|p| ["-p", p])).arg("--target-dir").arg(out.join("plugins"));
     // What this build was told about its own target means nothing to theirs.
     for (k, _) in env::vars_os() {
         let k = k.to_string_lossy().into_owned();
@@ -37,7 +39,7 @@ fn plugins() {
     }
     let ok = c.status().is_ok_and(|s| s.success());
     assert!(ok, "The included plugins didn't build. They need: rustup target add wasm32-unknown-unknown");
-    for p in ["irc", "logger"] {
+    for p in PLUGINS {
         std::fs::copy(out.join(format!("plugins/wasm32-unknown-unknown/release/{p}.wasm")), out.join(format!("{p}.wasm"))).expect("the plugin was built");
     }
 }

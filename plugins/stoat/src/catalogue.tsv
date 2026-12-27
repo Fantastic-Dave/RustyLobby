@@ -1,0 +1,136 @@
+PATCH	/auth/account/change/email	Account	Change Email	email*,current_password*	
+PATCH	/auth/account/change/password	Account	Change Password	password*,current_password*	
+PUT	/auth/account/delete	Account	Confirm Account Deletion	token*	
+POST	/auth/account/create	Account	Create Account	email*,password*,invite,captcha	
+POST	/auth/account/delete	Account	Delete Account		
+POST	/auth/account/disable	Account	Disable Account		
+GET	/auth/account/	Account	Fetch Account		
+PATCH	/auth/account/reset_password	Account	Password Reset	token*,password*,remove_sessions	
+POST	/auth/account/reverify	Account	Resend Verification	email*,captcha	
+POST	/auth/account/reset_password	Account	Send Password Reset	email*,captcha	
+POST	/auth/account/verify/{code}	Account	Verify Email		
+POST	/bots/create	Bots	Create Bot		
+DELETE	/bots/{bot_id}	Bots	Delete Bot		
+PUT	/bots/{bot_id}/discover	Bots	Add bot to Discover		
+GET	/bots/{bot_id}/discover	Bots	Get Discover request status		
+DELETE	/bots/{bot_id}/discover	Bots	Delete Discover request		
+PATCH	/bots/{bot_id}	Bots	Edit Bot	name,public,default_permissions,analytics,interactions_url,remove	
+GET	/bots/{bot_id}	Bots	Fetch Bot		
+GET	/bots/@me	Bots	Fetch Owned Bots		
+GET	/bots/{target}/invite	Bots	Fetch Public Bot		
+POST	/bots/{target}/invite	Bots	Invite Bot		permissions
+PUT	/channels/{target}/ack/{message}	Channels	Acknowledge Message		
+DELETE	/channels/{target}	Channels	Close Channel		leave_silently
+PATCH	/channels/{target}	Channels	Edit Channel	name,description,owner,icon,nsfw,archived,voice,slowmode,remove	
+GET	/channels/{target}	Channels	Fetch Channel		
+PUT	/channels/{group_id}/recipients/{member_id}	Channels	Add Member to Group		
+POST	/channels/create	Channels	Create Group	name*,description,icon,users*,nsfw	
+DELETE	/channels/{group_id}/recipients/{member_id}	Channels	Remove Member from Group		
+POST	/channels/{target}/invites	Channels	Create Invite		
+GET	/channels/{target}/members	Channels	Fetch Group Members		
+DELETE	/channels/{target}/messages/bulk	Channels	Bulk Delete Messages		
+DELETE	/channels/{target}/messages/{msg}/reactions	Channels	Remove All Reactions from Message		
+DELETE	/channels/{target}/messages/{msg}	Channels	Delete Message		
+PATCH	/channels/{target}/messages/{msg}	Channels	Edit Message		
+GET	/channels/{target}/messages/{msg}	Channels	Fetch Message		
+POST	/channels/{target}/messages/{msg}/pin	Channels	Pins a message		
+GET	/channels/{target}/messages	Channels	Fetch Messages		limit,before,after,sort,nearby,include_users
+PUT	/channels/{target}/messages/{msg}/reactions/{emoji}	Channels	Add Reaction to Message		
+POST	/channels/{target}/search	Channels	Search for Messages		
+POST	/channels/{target}/messages	Channels	Send Message	nonce,content,attachments,voice,replies,embeds,masquerade,interactions,flags,auto_ack	
+DELETE	/channels/{target}/messages/{msg}/pin	Channels	Unpins a message		
+DELETE	/channels/{target}/messages/{msg}/reactions/{emoji}	Channels	Remove Reaction(s) to Message		user_id,remove_all
+GET	/channels/{target}/notifications	Channels	Get notification preferences for the channel		
+PUT	/channels/{target}/notifications	Channels	Set notification preferences for the channel		
+PUT	/channels/{target}/permissions/{role_id}	Channels	Set Role Permission	permissions*	
+PUT	/channels/{target}/permissions/default	Channels	Set Default Permission		
+POST	/channels/{target}/join_call	Channels	Join Call	node,force_disconnect,recipients	
+PUT	/channels/{target}/end_ring/{target_user}	Channels	Stop Ring		
+POST	/channels/{channel_id}/webhooks	Channels	Creates a webhook	name*,avatar	
+GET	/channels/{channel_id}/webhooks	Channels	Gets all webhooks		
+PUT	/custom/emoji/{emoji_id}	Customisation	Create New Emoji	name*,parent*,nsfw	
+DELETE	/custom/emoji/{emoji_id}	Customisation	Delete Emoji		
+PATCH	/custom/emoji/{emoji_id}	Customisation	Edit Emoji	name	
+GET	/custom/emoji/{emoji_id}	Customisation	Fetch Emoji		
+DELETE	/invites/{target}	Invites	Delete Invite		
+GET	/invites/{target}	Invites	Fetch Invite		
+POST	/invites/{target}	Invites	Join Invite		
+PUT	/auth/mfa/ticket	Mfa	Create MFA ticket		
+POST	/auth/mfa/recovery	Mfa	Fetch Recovery Codes		
+GET	/auth/mfa/	Mfa	MFA Status		
+PATCH	/auth/mfa/recovery	Mfa	Generate Recovery Codes		
+GET	/auth/mfa/methods	Mfa	Get MFA Methods		
+DELETE	/auth/mfa/totp	Mfa	Disable TOTP 2FA		
+PUT	/auth/mfa/totp	Mfa	Enable TOTP 2FA		
+POST	/auth/mfa/totp	Mfa	Generate TOTP Secret		
+POST	/onboard/complete	Onboard	New User Data		
+GET	/onboard/hello	Onboard	Onboarding Status		
+POST	/policy/acknowledge	Policy	Acknowledge Policy Changes		
+POST	/push/subscribe	Push	Push Subscribe	endpoint*,p256dh*,auth*	
+POST	/push/unsubscribe	Push	Unsubscribe		
+GET	/	Root	hCaptcha Configuration		
+POST	/safety/report	Safety	Report Data		
+GET	/servers/{target}/audit_logs	Servers	Audit Log Query		user,target,before,after,limit
+PUT	/servers/{server}/bans/{target}	Servers	Ban User	reason,delete_message_seconds	
+GET	/servers/{target}/bans	Servers	Fetch Bans		
+DELETE	/servers/{server}/bans/{target}	Servers	Unban user		
+POST	/servers/{server}/channels	Servers	Create Channel	channel_type*,name*,description,nsfw,voice	
+PUT	/servers/{server}/discover	Servers	Add server to Discover		
+GET	/servers/{server}/discover	Servers	Get Discover request status		
+DELETE	/servers/{server}/discover	Servers	Delete Discover request		
+GET	/servers/{target}/emojis	Servers	Fetch Server Emoji		
+GET	/servers/{target}/invites	Servers	Fetch Invites		
+PATCH	/servers/{server_id}/members/{member_id}	Servers	Edit Member	nickname,pronouns,avatar,roles,timeout,can_publish,can_receive,voice_channel,remove	
+GET	/servers/{target}/members_experimental_query	Servers	Query Parameters		
+GET	/servers/{server_id}/members/{member_id}	Servers	Fetch Member		roles
+GET	/servers/{target}/members	Servers	Fetch Members		exclude_offline
+DELETE	/servers/{server_id}/members/{member_id}	Servers	Kick Member		
+GET	/servers/{target}/notifications	Servers	Get notification preferences for the server		
+PUT	/servers/{target}/notifications	Servers	Set notification preferences for the server		
+PUT	/servers/{target}/permissions/{role_id}	Servers	Set Role Permission	permissions*	
+PUT	/servers/{target}/permissions/default	Servers	Set Default Permission		
+POST	/servers/{target}/roles	Servers	Create Role	name*,rank	
+DELETE	/servers/{target}/roles/{role_id}	Servers	Delete Role		
+PATCH	/servers/{target}/roles/{role_id}	Servers	Edit Role	name,colour,hoist,rank,icon,remove	
+PATCH	/servers/{target}/roles/ranks	Servers	Edits server roles ranks	ranks	
+GET	/servers/{target}/roles/{role_id}	Servers	Fetch Role		
+PUT	/servers/{target}/ack	Servers	Mark Server As Read		
+POST	/servers/create	Servers	Create Server	name*,description,nsfw	
+DELETE	/servers/{target}	Servers	Delete / Leave Server		leave_silently
+PATCH	/servers/{target}	Servers	Edit Server	name,description,icon,banner,categories,system_messages,flags,discoverable,analytics,owner,remove	
+GET	/servers/{target}	Servers	Fetch Server		include_channels
+PATCH	/auth/session/{id}	Session	Edit Session	friendly_name*	
+GET	/auth/session/all	Session	Fetch Sessions		
+POST	/auth/session/login	Session	Login	email,password,friendly_name,mfa_ticket,mfa_response	
+POST	/auth/session/logout	Session	Logout		
+DELETE	/auth/session/{id}	Session	Revoke Session		
+DELETE	/auth/session/all	Session	Delete All Sessions		revoke_self
+POST	/sync/settings/fetch	Sync	Fetch Settings		
+GET	/sync/unreads	Sync	Fetch Unreads		
+POST	/sync/settings/set	Sync	Set Settings		timestamp
+PUT	/users/{target}/friend	Users	Accept Friend Request		
+PUT	/users/{target}/block	Users	Block User		
+PATCH	/users/@me/username	Users	Username Information		
+PATCH	/users/{target}	Users	Edit User	display_name,pronouns,avatar,status,profile,badges,flags,remove	
+GET	/users/dms	Users	Fetch Direct Message Channels		
+GET	/users/@me/entitlements	Users	Fetch Entitlements		
+GET	/users/{target}/profile	Users	Fetch User Profile		
+GET	/users/@me	Users	Fetch Self		
+GET	/users/{target}	Users	Fetch User		
+GET	/users/{target}/flags	Users	Fetch User Flags		
+GET	/users/{target}/mutual	Users	Fetch Mutual Friends, Servers, Groups and DMs		
+GET	/users/{target}/default_avatar	Users	Fetch Default Avatar		
+GET	/users/{target}/dm	Users	Open Direct Message		
+DELETE	/users/{target}/friend	Users	Deny Friend Request / Remove Friend		
+POST	/users/friend	Users	Send Friend Request	username*	
+DELETE	/users/{target}/block	Users	Unblock User		
+DELETE	/webhooks/{webhook_id}	Webhooks	Deletes a webhook		
+DELETE	/webhooks/{webhook_id}/{token}/{message_id}	Webhooks	Deletes a webhook message		
+DELETE	/webhooks/{webhook_id}/{token}	Webhooks	Deletes a webhook		
+PATCH	/webhooks/{webhook_id}	Webhooks	Edits a webhook	name,avatar,permissions,remove	
+PATCH	/webhooks/{webhook_id}/{token}/{message_id}	Webhooks	Edits a webhook message	content,embeds	
+PATCH	/webhooks/{webhook_id}/{token}	Webhooks	Edits a webhook	name,avatar,permissions,remove	
+POST	/webhooks/{webhook_id}/{token}	Webhooks	Executes a webhook	nonce,content,attachments,voice,replies,embeds,masquerade,interactions,flags,auto_ack	
+POST	/webhooks/{webhook_id}/{token}/github	Webhooks	Executes a webhook specific to github		
+GET	/webhooks/{webhook_id}	Webhooks	Gets a webhook		
+GET	/webhooks/{webhook_id}/{token}	Webhooks	Gets a webhook		

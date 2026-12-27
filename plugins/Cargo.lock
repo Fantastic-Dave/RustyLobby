@@ -54,6 +54,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluxer"
+version = "1.0.0"
+dependencies = [
+ "rl-plugin-kit",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -143,6 +150,7 @@ name = "rl-plugin-api"
 version = "1.0.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -207,6 +215,13 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "stoat"
+version = "1.0.0"
+dependencies = [
+ "rl-plugin-kit",
 ]
 
 [[package]]

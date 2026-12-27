@@ -1,0 +1,22 @@
+{
+  "api": 1,
+  "id": "stoat",
+  "name": "Stoat",
+  "version": "1.0.0",
+  "author": "Rusty Lobby",
+  "about": "Servers, private messages, voice and video on Stoat (formerly Revolt), or on a server of your own that runs it.",
+  "permissions": { "web": ["account", "*.stoat.chat", "*.revolt.chat"] },
+  "network": {
+    "tag": "S",
+    "colour": "#b7410e",
+    "full": true,
+    "parallel": true,
+    "ids": "ulid",
+    "discover": ["/api/", "/api", "/"],
+    "login": "Email",
+    "role_mark": "<%{id}>",
+    "emoji_mark": ":{id}:",
+    "emoji_key": "{id}",
+    "can": ["reply", "react", "edit", "delete", "typing", "search", "dm", "topic", "kick", "ban", "block", "friend", "profile", "status", "nick", "join", "leave", "leave_channel", "files", "voice", "console"]
+  }
+}

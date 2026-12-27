@@ -200,7 +200,7 @@ impl App {
                 let item = ChannelItem { note: note.into(), initials: initials(&r.name).into(), presence: u.map_or(-1, |u| presence(u.presence)), live: !a.state.voice_in(&c.id).is_empty(), ..r };
                 let last = c.last_message.as_deref().unwrap_or(&c.id);
                 // Snowflakes and ULIDs both hold their time, which puts two networks in one order.
-                let t = match a.cfg.net { Net::Stoat => rl_core::stoat::ulid_ms(last), Net::Fluxer => last.parse::<u64>().map_or(0, |n| (n >> 22) as i64 + 1_420_070_400_000), Net::Plugin(_) => last.get(..13).and_then(|t| t.parse().ok()).unwrap_or(0) };
+                let t = a.cfg.net.time_of(last);
                 all.push((t, item, u.and_then(|u| u.avatar.clone()).or(c.icon.clone())));
             }
         }
@@ -225,7 +225,7 @@ impl App {
         let server = c.server.clone();
         let blocked: std::collections::HashSet<rl_core::Id> = a.state.users.values().filter(|u| u.relation == Relation::Blocked).map(|u| u.id.clone()).collect();
         let hash = !c.kind.is_private();
-        let builtin = !matches!(a.cfg.net, Net::Plugin(_));
+        let builtin = a.cfg.net.full();
         let kind = if c.kind.has_voice() && builtin { match c.kind { ChannelKind::Voice => 1, ChannelKind::Stage => 6, _ => 20 } } else { 0 };
         let mut msgs: Vec<(Message, i32)> = match &self.list {
             Some((_, l)) => l.iter().map(|m| (m.clone(), 0)).collect(),
@@ -308,8 +308,8 @@ impl App {
         for u in urls { self.pics.ready(u).hash(&mut h) }
         let big: Vec<String> = markup::only_emoji(&m.content);
         // Emoji pictures arrive later too.
-        let base = self.acc(acc).map(|a| match &a.client { Some(rl_core::Client::Fluxer(f)) => (format!("{}/emojis/", f.inst.media), ".webp?size=96"), Some(rl_core::Client::Stoat(s)) => (format!("{}/emojis/", s.inst.files), ""), _ => (String::new(), "") }).unwrap_or_default();
-        for e in &big { self.pics.ready(&format!("{}{e}{}", base.0, base.1)).hash(&mut h) }
+        let base = self.acc(acc).map(|a| a.state.emoji_url.clone()).unwrap_or_default();
+        for e in &big { self.pics.ready(&base.replace("{id}", e)).hash(&mut h) }
         let hash = h.finish();
         if let Some((old, item)) = self.cache.get(&m.id) { if *old == hash { return item.clone() } }
 
@@ -320,9 +320,9 @@ impl App {
             vec![BlockItem { kind: 2, rich: StyledText::default(), code: m.content.chars().filter(|c| !rl_core::safety::sneaky(*c)).collect::<String>().into() }]
         } else if !m.spans.is_empty() && m.system.is_none() {
             vec![BlockItem { kind: 0, rich: md(&crate::plugins::spans(&m.spans, pal.chat, pal.dark)), code: "".into() }]
-        } else if m.system.is_some() && matches!(self.acc(acc).map(|a| a.cfg.net), Some(Net::Plugin(_))) {
+        } else if m.system.is_some() && self.acc(acc).is_some_and(|a| !a.cfg.net.full()) {
             vec![BlockItem { kind: 0, rich: StyledText::from_plain_text(text), code: "".into() }]
-        } else if big.is_empty() || base.0.is_empty() {
+        } else if big.is_empty() || base.is_empty() {
             markup::blocks(text, &look, open).into_iter().map(|b| match b.kind {
                 Kind::Code => BlockItem { kind: 2, code: b.text.into(), rich: StyledText::default() },
                 k => BlockItem { kind: match k { Kind::Quote => 1, Kind::Heading(n) => 2 + n as i32, _ => 0 }, rich: md(&b.text), code: "".into() },
@@ -336,7 +336,7 @@ impl App {
 
         let mut media = vec![];
         for e in &big {
-            let u = format!("{}{e}{}", base.0, base.1);
+            let u = base.replace("{id}", e);
             let (pic, ready) = self.pic(Some(&u), 96);
             media.push(MediaItem { pic, ready, w: 48.0, h: 48.0, ..Default::default() });
         }

@@ -10,7 +10,11 @@ use wasmi::{Caller, Config, Engine, Error, Linker, Module, Store, StoreLimits, S
 /// Steps for one thing it's told. A second or two on a slow phone, and then it's stopped.
 const FUEL: u64 = 1_500_000_000;
 const MEMORY: usize = 96 << 20;
+/// A full network holds every server's people.
+const MORE: usize = 256 << 20;
 const CONNECTIONS: usize = 4;
+/// Far beyond any real answer; stops a hostile server from filling memory.
+const ANSWER: usize = 32 << 20;
 
 fn engine() -> &'static Engine {
     static E: OnceLock<Engine> = OnceLock::new();
@@ -28,9 +32,11 @@ pub enum Wake {
     Data(u32, u32, Vec<u8>, tokio::sync::OwnedSemaphorePermit),
     Opened(u32, u32),
     Closed(u32, u32, String),
+    /// An answer to a request, as the plugin gets it.
+    Raw(Vec<u8>),
 }
 
-struct Conn { serial: u32, out: mpsc::UnboundedSender<Vec<u8>>, waiting: Arc<std::sync::atomic::AtomicUsize> }
+struct Conn { serial: u32, web: bool, out: mpsc::UnboundedSender<Vec<u8>>, waiting: Arc<std::sync::atomic::AtomicUsize> }
 
 struct Host {
     plugin: Arc<Plugin>,
@@ -46,7 +52,13 @@ struct Host {
     limits: StoreLimits,
     reply: Vec<u8>,
     translate: super::session::Translate,
+    http: Option<reqwest::Client>,
+    /// Servers the person's own one says it's made of.
+    named: Named,
+    places: Arc<Semaphore>,
 }
+
+type Named = Arc<std::sync::Mutex<std::collections::HashSet<(String, u16)>>>;
 
 pub struct Setup {
     pub plugin: Arc<Plugin>,
@@ -86,11 +98,11 @@ fn life(s: &Setup, account: &mut Option<Values>, rx: &Receiver<Wake>) -> Result<
         Some(wasmi::TrapCode::StackOverflow) => "it called itself too deeply".into(),
         _ => e.to_string().chars().take(200).collect(),
     };
-    let who = account.as_ref().map_or_else(|| "app".to_string(), |a| crate::rest::tag(&["server", "nick", "username", "name"].map(|k| a.get(k).map(String::as_str).unwrap_or_default()).join("|")));
+    let who = account.as_ref().map_or_else(|| "app".to_string(), |a| crate::rest::tag(&["server", "nick", "username", "name", "token"].map(|k| a.get(k).map(String::as_str).unwrap_or_default()).join("|")));
     let host = Host {
         plugin: s.plugin.clone(), session: s.session.clone(), who, account: account.clone(), events: s.events.clone(), wake: s.wake.clone(), conns: HashMap::new(), serial: 0, timers: HashMap::new(),
-        limits: StoreLimitsBuilder::new().memory_size(MEMORY).memories(1).tables(4).table_elements(100_000).instances(1).trap_on_grow_failure(true).build(),
-        reply: vec![], translate: Default::default(),
+        limits: StoreLimitsBuilder::new().memory_size(if s.plugin.full() { MORE } else { MEMORY }).memories(1).tables(4).table_elements(100_000).instances(1).trap_on_grow_failure(true).build(),
+        reply: vec![], translate: Default::default(), http: None, named: Default::default(), places: Arc::new(Semaphore::new(8)),
     };
     let mut store = Store::new(engine(), host);
     store.limiter(|h| &mut h.limits);
@@ -118,13 +130,14 @@ fn life(s: &Setup, account: &mut Option<Values>, rx: &Receiver<Wake>) -> Result<
     let go: TypedFunc<(u32, u32), ()> = inst.get_typed_func(&store, "rl_run").map_err(|_| "it wasn't made with the plugin kit")?;
     let mem = inst.get_memory(&store, "memory").ok_or("it has no memory")?;
 
-    let tell = |store: &mut Store<Host>, i: &In| -> Result<(), String> {
-        let raw = serde_json::to_vec(i).map_err(|e| e.to_string())?;
-        store.set_fuel(FUEL).map_err(short)?;
+    let send = |store: &mut Store<Host>, raw: &[u8]| -> Result<(), String> {
+        // More to read takes longer.
+        store.set_fuel(FUEL + raw.len() as u64 * 3000).map_err(short)?;
         let p = alloc.call(&mut *store, raw.len() as u32).map_err(short)?;
-        mem.write(&mut *store, p as usize, &raw).map_err(|_| "it pointed outside its memory")?;
+        mem.write(&mut *store, p as usize, raw).map_err(|_| "it pointed outside its memory")?;
         go.call(&mut *store, (p, raw.len() as u32)).map_err(short)
     };
+    let tell = |store: &mut Store<Host>, i: &In| -> Result<(), String> { send(store, &serde_json::to_vec(i).map_err(|e| e.to_string())?) };
     tell(&mut store, &In::Start { settings: s.plugin.settings(), account: account.clone() })?;
     loop {
         let due = store.data().timers.iter().min_by_key(|t| t.1).map(|(id, at)| (*id, *at));
@@ -144,6 +157,8 @@ fn life(s: &Setup, account: &mut Option<Values>, rx: &Receiver<Wake>) -> Result<
             Wake::Tell(In::Stop { reason }) => { let r = tell(&mut store, &In::Stop { reason }); if let Err(e) = r { log::warn!("plugin while stopping: {e}") } return Ok(()) }
             Wake::Tell(i) => tell(&mut store, &i)?,
             Wake::Opened(c, n) => if mine(store.data(), c, n) { tell(&mut store, &In::Opened { conn: c })? },
+            Wake::Raw(d) => send(&mut store, &d)?,
+            Wake::Data(c, n, d, _place) if store.data().conns.get(&c).is_some_and(|x| x.web) => if mine(store.data(), c, n) { let mut b = vec![RAW_DATA]; b.extend(c.to_le_bytes()); b.extend(d); send(&mut store, &b)? },
             Wake::Data(c, n, d, _place) => if mine(store.data(), c, n) { tell(&mut store, &In::Data { conn: c, data: B64.encode(d) })? },
             Wake::Closed(c, n, why) => if mine(store.data(), c, n) { store.data_mut().conns.remove(&c); tell(&mut store, &In::Closed { conn: c, why })? },
         }
@@ -171,9 +186,15 @@ impl Host {
             }
             Op::Timer { id, ms } => { if ms == 0 { self.timers.remove(&id); } else if self.timers.len() < 100 || self.timers.contains_key(&id) { self.timers.insert(id, Instant::now() + Duration::from_millis(ms.clamp(20, 86_400_000 * 7))); } }
             Op::Connect { conn, host, port, tls, pin } => self.connect(conn, host, port, tls, pin),
-            Op::Write { conn, data } => if let Some(c) = self.conns.get(&conn) {
+            Op::Http { id, method, url, headers, body } => self.http(id, method, url, headers, body),
+            Op::Socket { conn, url } => self.socket(conn, url),
+            Op::Solve { id, challenge } => {
+                let wake = self.wake.clone();
+                crate::runtime().spawn_blocking(move || { let _ = wake.send(Wake::Tell(In::Solved { id, answer: crate::altcha::solve(&challenge) })); });
+            }
+            Op::Device => return serde_json::json!({"os": match std::env::consts::OS { "android" => "Android", "windows" => "Windows", "macos" => "macOS", _ => "Linux" }, "mobile": cfg!(target_os = "android")}),
+            op @ (Op::Write { .. } | Op::WriteText { .. }) => if let Some((conn, c, d)) = match op { Op::Write { conn, data } => self.conns.get(&conn).map(|c| (conn, c, B64.decode(data).unwrap_or_default())), Op::WriteText { conn, text } => self.conns.get(&conn).map(|c| (conn, c, text.into_bytes())), _ => None } {
                 use std::sync::atomic::Ordering::Relaxed;
-                let d = B64.decode(data).unwrap_or_default();
                 // A server that has stopped reading mustn't fill our memory.
                 if c.waiting.fetch_add(d.len(), Relaxed) > 4 << 20 { let _ = self.wake.send(Wake::Closed(conn, c.serial, "The server stopped reading".into())); } else { let _ = c.out.send(d); }
             },
@@ -184,7 +205,7 @@ impl Host {
                 // The server decides where it may connect, so only the person changes that.
                 let mut f = fields;
                 if let Some(s) = a.get("server") { f.insert("server".into(), s.clone()); }
-                if f != *a && f.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>() < 64 << 10 { *a = f.clone(); let _ = self.events.send(Event::Account(serde_json::to_string(&f).unwrap_or_default())); }
+                if f != *a && f.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>() < 64 << 10 { *a = f.clone(); let _ = self.events.send(Event::Account(if self.plugin.full() { f.remove("token").unwrap_or_default() } else { serde_json::to_string(&f).unwrap_or_default() })); }
             },
             Op::Put { key, value } => { if !self.plugin.folder.put(&self.who, &key, &value) { log::warn!("plugin {}: no room left to remember things", self.plugin.manifest.id) } }
             Op::Get { key } => return self.plugin.folder.get(&self.who, &key).into(),
@@ -207,7 +228,7 @@ impl Host {
         let (out, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let full = self.conns.len() >= CONNECTIONS && !self.conns.contains_key(&conn);
-        self.conns.insert(conn, Conn { serial: n, out, waiting: waiting.clone() });
+        self.conns.insert(conn, Conn { serial: n, web: false, out, waiting: waiting.clone() });
         let wake = self.wake.clone();
         let m = &self.plugin.manifest;
         let ok = m.permissions.connect.iter().any(|c| match c.as_str() { "account" => self.account.as_ref().and_then(|a| a.get("server")).is_some_and(|s| s.trim().eq_ignore_ascii_case(&host)), c => c.eq_ignore_ascii_case(&format!("{host}:{port}")) });
@@ -256,5 +277,122 @@ impl Host {
             let why = tokio::select! { a = read => a, b = write => b };
             let _ = wake.send(Wake::Closed(conn, n, why));
         });
+    }
+
+    /// Whether the plugin may talk to this address. Only ever encrypted, except to a server at home.
+    fn may_reach(&self, url: &str) -> Option<url::Url> {
+        let u = url::Url::parse(url).ok()?;
+        let at = (u.host_str()?.to_ascii_lowercase(), u.port_or_known_default()?);
+        let web = &self.plugin.manifest.permissions.web;
+        let own = if web.iter().any(|w| w == "account") { self.account.as_ref().and_then(|a| url::Url::parse(a.get("server")?).ok()) } else { None };
+        let mine = own.as_ref().is_some_and(|o| o.host_str().is_some_and(|h| h.eq_ignore_ascii_case(&at.0)) && o.port_or_known_default() == Some(at.1));
+        let listed = web.iter().any(|w| match w.strip_prefix("*.") { Some(end) => at.0 == end || at.0.strip_suffix(end).is_some_and(|x| x.ends_with('.')), None => at.0 == *w });
+        let safe = match u.scheme() { "https" | "wss" => true, "http" | "ws" => crate::safety::endpoint(url, own.as_ref().map_or("", |o| o.as_str())).is_ok(), _ => false };
+        // A name and password in the address would only be there to mislead.
+        (safe && u.username().is_empty() && (mine || listed && u.port().is_none() || self.named.lock().unwrap().contains(&at))).then_some(u)
+    }
+
+    fn http(&mut self, id: u32, method: String, url: String, headers: Vec<(String, String)>, body: Option<Body>) {
+        let wake = self.wake.clone();
+        let done = move |status: u16, body: &[u8]| { let mut b = vec![RAW_HTTP]; b.extend(id.to_le_bytes()); b.extend(status.to_le_bytes()); b.extend(body); let _ = wake.send(Wake::Raw(b)); };
+        let Some(u) = self.may_reach(&url) else {
+            log::warn!("plugin {} isn't allowed to ask {}", self.plugin.manifest.id, url.chars().filter(|c| !c.is_control()).take(80).collect::<String>());
+            return done(0, b"The plugin isn't allowed to connect there");
+        };
+        let http = self.http.get_or_insert_with(|| crate::rest::http_client(&self.who)).clone();
+        let mut r = http.request(reqwest::Method::from_bytes(method.as_bytes()).unwrap_or_default(), u.clone());
+        for (k, v) in headers {
+            let Ok(mut v) = reqwest::header::HeaderValue::from_str(&v) else { return done(0, b"The session token has characters that can't be sent") };
+            v.set_sensitive(true);
+            r = r.header(k, v);
+        }
+        match body {
+            None => {}
+            Some(Body::Json(v)) => r = r.json(&v),
+            Some(Body::Form { fields, files }) => {
+                let mut form = reqwest::multipart::Form::new();
+                for (k, v) in fields { form = form.text(k, v) }
+                for (k, n) in files {
+                    let Some(f) = self.session.upgrade().and_then(|s| s.files.lock().unwrap().remove(&n)) else { return done(0, b"That file isn't there any more") };
+                    match crate::rest::part(f) { Ok(p) => form = form.part(k, p), Err(e) => return done(0, e.to_string().as_bytes()) }
+                }
+                r = r.multipart(form)
+            }
+        }
+        // What the person's own server says it's made of, it may be asked for as well.
+        let names = self.plugin.manifest.network.as_ref().is_some_and(|n| n.discover.iter().any(|d| d == u.path())) && self.named_by(&u);
+        let (named, own, places) = (self.named.clone(), url, self.places.clone());
+        crate::runtime().spawn(async move {
+            let _place = places.acquire_owned().await;
+            match crate::rest::send(r, ANSWER).await {
+                Ok((status, body)) => {
+                    if names && status == 200 { if let Ok(v) = serde_json::from_slice(&body) { let mut n = named.lock().unwrap(); addresses(&v, &mut |a| { if n.len() < 50 && crate::safety::endpoint(a, &own).is_ok() { if let Some(at) = url::Url::parse(a).ok().and_then(|u| Some((u.host_str()?.to_ascii_lowercase(), u.port_or_known_default()?))) { n.insert(at); } } }) } }
+                    done(status, &body)
+                }
+                Err(e) => done(0, e.to_string().as_bytes()),
+            }
+        });
+    }
+
+    fn named_by(&self, u: &url::Url) -> bool {
+        self.plugin.manifest.permissions.web.iter().any(|w| w == "account") && self.account.as_ref().and_then(|a| url::Url::parse(a.get("server")?).ok()).is_some_and(|o| o.origin() == u.origin())
+    }
+
+    fn socket(&mut self, conn: u32, url: String) {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message as Ws;
+        self.serial += 1;
+        let n = self.serial;
+        let (out, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let full = self.conns.len() >= CONNECTIONS && !self.conns.contains_key(&conn);
+        self.conns.insert(conn, Conn { serial: n, web: true, out, waiting: waiting.clone() });
+        let wake = self.wake.clone();
+        if full || self.may_reach(&url).is_none() {
+            log::warn!("plugin {} isn't allowed to connect to {}", self.plugin.manifest.id, url.chars().filter(|c| !c.is_control()).take(80).collect::<String>());
+            let _ = wake.send(Wake::Closed(conn, n, if full { "Too many connections".into() } else { "The plugin isn't allowed to connect there".into() }));
+            return;
+        }
+        let who = self.who.clone();
+        crate::runtime().spawn(async move {
+            let s = match crate::rest::socket(&url, &who).await { Ok(s) => s, Err(e) => { let _ = wake.send(Wake::Closed(conn, n, e.to_string())); return } };
+            let (mut w, mut r) = s.split();
+            if wake.send(Wake::Opened(conn, n)).is_err() { return }
+            let places = Arc::new(Semaphore::new(64));
+            let read = async {
+                loop {
+                    let Ok(place) = places.clone().acquire_owned().await else { return String::new() };
+                    match r.next().await {
+                        Some(Ok(Ws::Text(t))) => if wake.send(Wake::Data(conn, n, t.as_bytes().to_vec(), place)).is_err() { return String::new() },
+                        Some(Ok(Ws::Close(f))) => return f.map(|f| format!("{} {}", u16::from(f.code), f.reason)).unwrap_or_default(),
+                        Some(Ok(_)) => {}
+                        Some(Err(e)) => return format!("The connection broke: {e}"),
+                        None => return String::new(),
+                    }
+                }
+            };
+            let write = async {
+                while let Some(d) = rx.recv().await {
+                    let k = d.len();
+                    if let Err(e) = w.send(Ws::text(String::from_utf8_lossy(&d).into_owned())).await { return format!("The connection broke: {e}") }
+                    waiting.fetch_sub(k, std::sync::atomic::Ordering::Relaxed);
+                }
+                // Dropped by our side: everything it wrote has gone out by now.
+                let _ = w.close().await;
+                String::new()
+            };
+            let why = tokio::select! { a = read => a, b = write => b };
+            let _ = wake.send(Wake::Closed(conn, n, why));
+        });
+    }
+}
+
+/// Every web address in a piece of JSON.
+fn addresses(v: &serde_json::Value, f: &mut impl FnMut(&str)) {
+    match v {
+        serde_json::Value::String(s) if s.contains("://") => f(s),
+        serde_json::Value::Array(l) => l.iter().for_each(|x| addresses(x, f)),
+        serde_json::Value::Object(o) => o.values().for_each(|x| addresses(x, f)),
+        _ => {}
     }
 }

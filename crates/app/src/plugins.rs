@@ -5,8 +5,10 @@ use rl_core::{markup, plugin::{self, api::{Answer, Can, Field, FieldKind, Manife
 use slint::{Model, ModelRc, VecModel};
 use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
-/// Come with the app, off until someone turns them on.
-const INCLUDED: [(&str, &[u8]); 2] = [("irc", include_bytes!(concat!(env!("OUT_DIR"), "/irc.wasm"))), ("chat-log", include_bytes!(concat!(env!("OUT_DIR"), "/logger.wasm")))];
+/// Come with the app. The first two are on from the start, the others off until someone turns them on.
+const INCLUDED: [(&str, &[u8]); 4] = [("fluxer", include_bytes!(concat!(env!("OUT_DIR"), "/fluxer.wasm"))), ("stoat", include_bytes!(concat!(env!("OUT_DIR"), "/stoat.wasm"))), ("irc", include_bytes!(concat!(env!("OUT_DIR"), "/irc.wasm"))), ("chat-log", include_bytes!(concat!(env!("OUT_DIR"), "/logger.wasm")))];
+
+fn from_the_start(id: &str) -> bool { matches!(id, "fluxer" | "stoat") }
 
 fn dir() -> PathBuf { platform::data_dir().join("plugins") }
 
@@ -23,8 +25,21 @@ pub fn known(choices: &[PluginChoice]) -> Vec<Known> {
     v
 }
 
-/// Whether it may run: turned on, and still what the person agreed to.
-fn agreed(k: &Known, c: &PluginChoice) -> bool { c.on && c.granted == k.manifest.permissions && (k.included || c.hash == k.hash) }
+/// Whether it may run: turned on, and still what the person agreed to. What's on from the start is
+/// part of what they installed.
+fn agreed(k: &Known, c: &PluginChoice) -> bool { c.on && (k.included && from_the_start(&c.id) || c.granted == k.manifest.permissions && (k.included || c.hash == k.hash)) }
+
+fn choice_of(l: &[PluginChoice], id: &str) -> PluginChoice { l.iter().find(|c| c.id == id).cloned().unwrap_or_else(|| PluginChoice { id: id.into(), on: from_the_start(id), ..Default::default() }) }
+
+/// For Android's background service: loads the networks that can be signed in to twice.
+#[cfg(any(target_os = "android", test))]
+pub fn load_networks(dir: &std::path::Path, l: &[PluginChoice]) {
+    for k in known(l) {
+        let c = choice_of(l, &k.manifest.id);
+        if !agreed(&k, &c) || !k.manifest.network.as_ref().is_some_and(|n| n.parallel) { continue }
+        if let Err(e) = plugin::load(k.code, k.included, &dir.join("plugins"), c.settings) { log::warn!("{}: {e}", k.manifest.name) }
+    }
+}
 
 fn row(f: &Field, value: &str) -> FormField {
     FormField { id: f.id.as_str().into(), label: f.label.as_str().into(), value: value.into(), secret: f.kind == FieldKind::Secret, hint: f.hint.as_str().into(), note: f.note.as_str().into(), kind: match f.kind { FieldKind::Text | FieldKind::Secret => 0, FieldKind::Toggle => 1, FieldKind::Choice => 2, FieldKind::Suggest => 3 } }
@@ -35,7 +50,7 @@ impl App {
 
     fn choice(&mut self, id: &str) -> &mut PluginChoice {
         let l = &mut self.store.data.plugins;
-        let i = l.iter().position(|c| c.id == id).unwrap_or_else(|| { l.push(PluginChoice { id: id.into(), ..Default::default() }); l.len() - 1 });
+        let i = l.iter().position(|c| c.id == id).unwrap_or_else(|| { l.push(PluginChoice { id: id.into(), on: from_the_start(id), ..Default::default() }); l.len() - 1 });
         &mut l[i]
     }
 
@@ -44,14 +59,14 @@ impl App {
         self.known = known(&self.store.data.plugins);
         for i in 0..self.known.len() {
             let k = &self.known[i];
-            let Some(c) = self.store.data.plugins.iter().find(|c| c.id == k.manifest.id).cloned() else { continue };
+            let c = choice_of(&self.store.data.plugins, &k.manifest.id);
             if agreed(k, &c) { self.run_plugin(i) } else if c.on { let n = k.manifest.name.clone(); self.choice(&c.id).on = false; self.toast(&format!("{n} changed since you allowed it, so it's off. Turn it on again in Settings, Plugins.")) }
         }
     }
 
     fn run_plugin(&mut self, i: usize) {
         let k = &self.known[i];
-        let set = self.store.data.plugins.iter().find(|c| c.id == k.manifest.id).map(|c| c.settings.clone()).unwrap_or_default();
+        let set = choice_of(&self.store.data.plugins, &k.manifest.id).settings;
         match plugin::load(k.code.clone(), k.included, &dir(), set) {
             Ok(p) => {
                 if p.manifest.permissions.messages || p.manifest.network.is_none() { self.watch_with(&p) }
@@ -107,7 +122,7 @@ impl App {
         let list = plugin::explain(&m);
         let worry = list.iter().any(|x| x.1);
         let mut t = format!("It will be able to:\n{}", list.iter().map(|x| format!("• {}", x.0)).collect::<Vec<_>>().join("\n"));
-        t += "\n\nIt can never see your passwords or sign-ins for Fluxer and Stoat, or open other files.";
+        t += "\n\nIt can never see your passwords or sign-ins for other networks, or open other files.";
         if !k.included { t += &format!("\n\nThis plugin was made by someone else ({}). Only go on if you trust where you got it.", if m.author.is_empty() { "no name given" } else { &m.author }) }
         self.open_form(&format!("Turn on {}?", m.name), &t, "Turn on", worry && !k.included, &[], Box::new(move |x, _| {
             let Some(i) = x.known.iter().position(|k| k.manifest.id == id) else { return };
@@ -168,7 +183,7 @@ impl App {
 
     /// Whether anything needs the app itself to stay awake in the background.
     pub fn hold(&mut self) {
-        let need = self.store.data.stay && (!self.hooks.is_empty() || self.accs.iter().any(|a| matches!(a.cfg.net, Net::Plugin(id) if plugin::get(id).is_some())));
+        let need = self.store.data.stay && (!self.hooks.is_empty() || self.accs.iter().any(|a| plugin::network(a.cfg.net.id()).is_some_and(|n| !n.parallel)));
         platform::hold(need)
     }
 
@@ -247,9 +262,7 @@ impl App {
 
     /// Every network people can sign in to, in the order of the buttons.
     pub fn nets(&self) -> Vec<Net> {
-        let mut v = vec![Net::Fluxer, Net::Stoat];
-        v.extend(self.known.iter().filter(|k| k.manifest.network.is_some() && plugin::get(&k.manifest.id).is_some()).map(|k| Net::plugin(&k.manifest.id)));
-        v
+        self.known.iter().filter(|k| k.manifest.network.is_some() && plugin::get(&k.manifest.id).is_some()).map(|k| Net::plugin(&k.manifest.id)).collect()
     }
     pub fn nets_ui(&mut self) {
         let v: Vec<slint::SharedString> = self.nets().iter().map(|n| n.label().into()).collect();
@@ -260,7 +273,11 @@ impl App {
         self.ui.set_add_net(i);
         self.act("add-reset", "", "");
         let n = self.nets().get(i as usize).copied();
-        let net = if let Some(Net::Plugin(id)) = n { plugin::network(id) } else { None };
+        let net = n.and_then(|n| plugin::network(n.id()));
+        let full = net.as_ref().filter(|n| n.full);
+        self.ui.set_add_kind(full.map_or(if net.is_some() { 2 } else { 3 }, |n| !n.handoff as i32));
+        self.ui.set_add_login(full.map(|n| n.login.clone()).unwrap_or_default().into());
+        self.ui.set_add_name(n.map_or("", Net::label).into());
         self.add_fields = net.as_ref().map(|n| n.fields.clone()).unwrap_or_default();
         self.ui.set_add_about(net.map(|n| n.about).unwrap_or_default().into());
         self.fill_fields(Values::new(), false)
@@ -293,7 +310,7 @@ impl App {
     }
 
     pub fn plugin_login(&mut self) {
-        let Some(net @ Net::Plugin(_)) = self.nets().get(self.ui.get_add_net() as usize).copied() else { return };
+        let Some(net) = self.nets().get(self.ui.get_add_net() as usize).copied() else { return };
         let v = match Self::account_of(&self.add_fields.clone(), Self::read_fields(&self.ui.get_add_fields())) { Ok(v) => v, Err(e) => return self.ui.set_add_note(e.into()) };
         let get = |k: &str| v.get(k).cloned().unwrap_or_default();
         let (origin, name) = (get("server"), Some(get("nick")).filter(|n| !n.is_empty()).unwrap_or_else(|| net.label().into()));
@@ -305,8 +322,7 @@ impl App {
     /// Changes the sign-in of an account a plugin runs.
     pub fn plugin_account(&mut self, acc: u32, why: &str) {
         let Some(a) = self.acc(acc) else { return };
-        let Net::Plugin(id) = a.cfg.net else { return };
-        let Some(n) = plugin::network(id) else { return self.toast("Turn its plugin on first") };
+        let Some(n) = plugin::network(a.cfg.net.id()) else { return self.toast("Turn its plugin on first") };
         let now: Values = serde_json::from_str(&a.cfg.token).unwrap_or_default();
         let (fields, old) = (n.fields.clone(), now.clone());
         self.open_fields(&format!("{} on {}", a.cfg.name, a.cfg.net.label()), why, "Save and reconnect", false, fields.iter().map(|f| (f.clone(), now.get(&f.id).cloned().unwrap_or_default())).collect(), Box::new(move |x, v| {
@@ -333,7 +349,7 @@ impl App {
     /// Every plugin's entries for one kind of menu.
     pub fn plugin_entries(&self, at: Place, acc: u32, t: &Target) -> Vec<(String, bool, MenuFn)> {
         let mut v: Vec<(String, bool, MenuFn)> = vec![];
-        let own = match self.acc(acc).map(|a| a.cfg.net) { Some(Net::Plugin(id)) => plugin::get(id), _ => None };
+        let own = self.acc(acc).and_then(|a| plugin::get(a.cfg.net.id()));
         let from = own.into_iter().map(|p| (Some(acc), p)).chain(self.hooks.iter().map(|h| (None, h.1.plugin().clone())));
         for (acc, p) in from {
             for m in p.manifest.menus.iter().filter(|m| m.at == at) {
@@ -398,7 +414,7 @@ impl App {
         self.ui.set_reader_open(true)
     }
 
-    pub fn can(&self, acc: u32, c: Can) -> bool { self.acc(acc).is_some_and(|a| match &a.client { Some(x) => x.can(&a.state, c), None => !matches!(a.cfg.net, Net::Plugin(_)) }) }
+    pub fn can(&self, acc: u32, c: Can) -> bool { self.acc(acc).is_some_and(|a| match &a.client { Some(x) => x.can(&a.state, c), None => a.cfg.net.full() }) }
 
     // ------------------------------------------------------------ messages passing by
 
@@ -412,9 +428,9 @@ impl App {
         let server = c.server.as_deref();
         let author = m.author_name.clone().unwrap_or_else(|| if m.author.is_empty() { String::new() } else { a.state.display_name(server, &m.author) });
         let s = Seen {
-            kind, account: format!("{} on {}", a.cfg.name, a.cfg.net.label()), network: if matches!(a.cfg.net, Net::Plugin(_)) || a.cfg.origin.is_empty() { a.cfg.net.label().into() } else { format!("{} ({})", a.cfg.net.label(), a.cfg.origin.split("://").last().unwrap_or_default()) },
+            kind, account: format!("{} on {}", a.cfg.name, a.cfg.net.label()), network: if !a.cfg.net.full() || a.cfg.origin.is_empty() { a.cfg.net.label().into() } else { format!("{} ({})", a.cfg.net.label(), a.cfg.origin.split("://").last().unwrap_or_default()) },
             server: server.and_then(|s| a.state.servers.get(s)).map(|s| s.name.clone()).unwrap_or_default(), channel: a.state.channel_name(c), channel_id: c.id.clone(), private: c.kind.is_private(), id: m.id.clone(), author,
-            text: match &m.system { Some(t) => t.clone(), None if m.content.contains(['<', ':']) && !matches!(a.cfg.net, Net::Plugin(_)) => self.decode(acc, &m.content), None => m.content.clone() },
+            text: match &m.system { Some(t) => t.clone(), None if m.content.contains(['<', ':']) && a.cfg.net.full() => self.decode(acc, &m.content), None => m.content.clone() },
             time: m.time, mine: m.author == a.state.me, system: m.system.is_some(), files: m.attachments.iter().map(|f| (f.name.clone(), f.url.clone())).collect(),
         };
         for (_, h) in self.hooks.iter().filter(|h| h.1.plugin().manifest.permissions.messages) { h.seen(s.clone()) }
@@ -435,7 +451,7 @@ impl App {
     /// Chips for the `/` commands of the network the open channel is on.
     pub fn commands(&self, typed: &str) -> Vec<(String, String)> {
         let Some((acc, _)) = &self.channel else { return vec![] };
-        let Some(Net::Plugin(id)) = self.acc(*acc).map(|a| a.cfg.net) else { return vec![] };
+        let Some(id) = self.acc(*acc).map(|a| a.cfg.net.id()) else { return vec![] };
         let q = typed.trim_start_matches('/').to_lowercase();
         plugin::network(id).map(|n| n.commands).unwrap_or_default().into_iter().filter(|c| c.name.starts_with(&q)).take(10).map(|c| (format!("/{} {}", c.name, c.args), format!("/{} ", c.name))).collect()
     }

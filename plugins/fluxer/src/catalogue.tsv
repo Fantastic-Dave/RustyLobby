@@ -1,0 +1,492 @@
+GET	/.well-known/fluxer	Instance	Get well known fluxer		
+GET	/applications/@me	OAuth2	Get current user applications		
+POST	/attachments/refresh-urls	Messages	Refresh attachment urls	attachment_urls*	
+POST	/auth/admin-access/revoke	Auth	Revoke admin access		
+POST	/auth/authorize-ip	Auth	Authorize ip address	token*	
+POST	/auth/email-code/send	Auth	Send email code	ticket*,registration_url_code	
+POST	/auth/email-code/verify	Auth	Verify email code	ticket*,code*,consent,registration_url_code,invite_code,username,global_name	
+POST	/auth/email-revert	Auth	Revert email change	token*,password*	
+POST	/auth/forgot	Auth	Forgot password	email*	
+POST	/auth/handoff/complete	Auth	Complete handoff	code*,token,user_id*,return_method	
+POST	/auth/handoff/initiate	Auth	Initiate handoff	return_uri	
+DELETE	/auth/handoff/{code}	Auth	Cancel handoff	poll_secret*	
+POST	/auth/handoff/{code}/deny	Auth	Deny handoff		
+GET	/auth/handoff/{code}/info	Auth	Get handoff info		
+GET	/auth/handoff/{code}/status	Auth	Get handoff status		
+POST	/auth/handoff/{code}/status	Auth	Get handoff status with secret	poll_secret*,grant	
+POST	/auth/identify	Auth	Identify account	email,login,device_proof,registration_url_code	
+GET	/auth/ip-authorization/poll	Auth	Poll ip authorization		ticket
+POST	/auth/ip-authorization/resend	Auth	Resend ip authorization	ticket*	
+POST	/auth/login	Auth	Login user	email,login,password*,invite_code	
+POST	/auth/login/mfa/totp	Auth	Login with totp	code*,ticket*	
+POST	/auth/login/mfa/webauthn	Auth	Login with webauthn mfa	response*,challenge*,ticket*	
+POST	/auth/login/mfa/webauthn/authentication-options	Auth	Get webauthn mfa options	ticket*	rp_id
+POST	/auth/logout	Auth	Logout user		
+POST	/auth/origin-handoff	Auth	Create origin handoff	nonce_hash*,payload*	
+POST	/auth/origin-handoff/redeem	Auth	Redeem origin handoff	handoff_id*,nonce*	
+POST	/auth/passkey-bridge	Auth	Start passkey bridge login	purpose*,runner*,ticket,nonce_hash*	
+POST	/auth/passkey-bridge/{ceremony_id}/cancel	Auth	Cancel passkey bridge		
+POST	/auth/passkey-bridge/{ceremony_id}/complete	Auth	Complete passkey bridge	response*	
+POST	/auth/passkey-bridge/{ceremony_id}/options	Auth	Get passkey bridge options		
+POST	/auth/passkey-bridge/{ceremony_id}/redeem	Auth	Redeem passkey bridge login	nonce*,completion_code*	
+POST	/auth/recover	Auth	Recover account	login*,recovery_key*,password*	
+POST	/auth/register	Auth	Register account	email,username,global_name,password,date_of_birth,consent,invite_code,registration_url_code,theme,setup_token	
+POST	/auth/register/handoff	Auth	Create account handoff	global_name*,nonce_hash*,locale,registration_url_code	
+GET	/auth/register/handoff/challenge	Auth	Get account handoff challenge		
+POST	/auth/register/handoff/redeem	Auth	Redeem account handoff	handoff_code*,nonce*,consent,global_name	
+POST	/auth/reset	Auth	Reset password	token*,password*	
+GET	/auth/reset/{token}	Auth	Validate reset password token		
+GET	/auth/sessions	Auth	List auth sessions		
+POST	/auth/sessions/logout	Auth	Logout all sessions	session_id_hashes*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/auth/sign-in-link	Auth	Redeem sign in link	token*	
+POST	/auth/sso/complete	Auth	Complete sso	code*,state*,client_binding	
+POST	/auth/sso/start	Auth	Start sso	redirect_to,redirect_uri	
+GET	/auth/sso/status	Auth	Get sso status		
+GET	/auth/username-availability	Auth	Get username availability		username
+POST	/auth/username-suggestions	Auth	Get username suggestions	global_name*	
+POST	/auth/verify	Auth	Verify email	token*	
+POST	/auth/verify/resend	Auth	Resend verification email		
+POST	/auth/webauthn/authenticate	Auth	Authenticate with webauthn	response*,challenge*	
+POST	/auth/webauthn/authentication-options	Auth	Get webauthn authentication options		rp_id
+POST	/channels/messages/bulk	Channels/Messages	Bulk list channel messages	requests*	with_saved
+GET	/channels/{channel_id}	Channels	Get channel		
+PATCH	/channels/{channel_id}	Channels	Update channel	topic,url,parent_id,bitrate,user_limit,voice_connection_limit,permission_overwrites,rate_limit_per_user,nsfw,nsfw_override,content_warning_level,content_warning_text,icon,owner_id,nicks,rtc_region,rtc_p2p,moderators_see_anonymous_votes,name,type,archived,auto_archive_duration,locked,flags,applied_tags,invitable,default_auto_archive_duration,default_thread_rate_limit_per_user,available_tags,default_reaction_emoji,default_sort_order,default_tag_setting,default_forum_layout	
+DELETE	/channels/{channel_id}	Channels	Delete channel	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	silent,delete_messages
+POST	/channels/{channel_id}/attachments	Channels/Messages	Request presigned message attachment uploads	attachments*	
+POST	/channels/{channel_id}/attachments/abort	Channels/Messages	Abort multipart message attachment uploads	uploads*	
+POST	/channels/{channel_id}/attachments/complete	Channels/Messages	Complete multipart message attachment uploads	uploads*	
+GET	/channels/{channel_id}/call	Channels	Get call eligibility		
+PATCH	/channels/{channel_id}/call	Channels	Update call region	region,latitude,longitude	
+POST	/channels/{channel_id}/call/end	Channels	End call		
+POST	/channels/{channel_id}/call/ring	Channels	Ring call recipients	recipients,latitude,longitude	
+POST	/channels/{channel_id}/call/stop-ringing	Channels	Stop ringing call recipients	recipients,latitude,longitude	
+POST	/channels/{channel_id}/custom-call-sounds	Soundboard	Send custom call sound	animation_type,animation_id	
+GET	/channels/{channel_id}/follower-stats	Channels	Get channel follower stats		
+POST	/channels/{channel_id}/followers	Channels	Follow channel	webhook_channel_id*	
+POST	/channels/{channel_id}/invites	Invites	Create channel invite	max_uses,max_age,unique,temporary	
+GET	/channels/{channel_id}/invites	Invites	List channel invites		
+GET	/channels/{channel_id}/messages	Channels/Messages	List messages		limit,before,after,around,with_saved
+POST	/channels/{channel_id}/messages	Channels/Messages	Send message	content,embeds,poll,attachments,message_reference,allowed_mentions,flags,nonce,favorite_meme_id,favorite_item_id,sticker_ids,tts	
+DELETE	/channels/{channel_id}/messages/ack	Channels/Messages	Clear channel read state		
+POST	/channels/{channel_id}/messages/bulk-delete	Channels/Messages	Bulk delete messages	message_ids,messages	
+POST	/channels/{channel_id}/messages/bulk-delete-mine	Channels/Messages	Bulk delete my messages in channel	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+GET	/channels/{channel_id}/messages/pins	Channels	List pinned messages		limit,before,with_saved
+POST	/channels/{channel_id}/messages/purge	Channels/Messages	Purge personal notes messages		
+GET	/channels/{channel_id}/messages/{message_id}	Channels/Messages	Get message		with_saved
+PATCH	/channels/{channel_id}/messages/{message_id}	Channels/Messages	Edit message	content,embeds,allowed_mentions,flags,attachments,message_snapshots	
+DELETE	/channels/{channel_id}/messages/{message_id}	Channels/Messages	Delete message		
+POST	/channels/{channel_id}/messages/{message_id}/ack	Channels/Messages	Acknowledge message	mention_count,manual	
+DELETE	/channels/{channel_id}/messages/{message_id}/attachments/{attachment_id}	Channels/Messages	Delete message attachment		
+POST	/channels/{channel_id}/messages/{message_id}/crosspost	Channels/Messages	Crosspost message		
+GET	/channels/{channel_id}/messages/{message_id}/crosspost-source	Channels/Messages	Get message crosspost source		
+POST	/channels/{channel_id}/messages/{message_id}/memes	Saved Media	Create meme from message	name*,alt_text,tags,attachment_id,embed_index	
+DELETE	/channels/{channel_id}/messages/{message_id}/reactions	Channels	Remove all reactions		
+GET	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}	Channels	List reaction users		limit,after
+DELETE	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}	Channels	Remove all reactions for emoji		
+PUT	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me	Channels	Add reaction		session_id
+DELETE	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me	Channels	Remove own reaction		session_id
+GET	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/users	Channels	List reaction users v2		limit,after
+DELETE	/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/{target_id}	Channels	Remove reaction		session_id
+POST	/channels/{channel_id}/messages/{message_id}/threads	Channels	Start thread from message	name*,auto_archive_duration,rate_limit_per_user	
+PUT	/channels/{channel_id}/permissions/{overwrite_id}	Channels	Set channel permission overwrite	type*,allow,deny	
+DELETE	/channels/{channel_id}/permissions/{overwrite_id}	Channels	Delete channel permission overwrite		
+POST	/channels/{channel_id}/pins/ack	Channels	Acknowledge pins		
+PUT	/channels/{channel_id}/pins/{message_id}	Channels	Pin message		
+DELETE	/channels/{channel_id}/pins/{message_id}	Channels	Unpin message		
+PUT	/channels/{channel_id}/polls/{message_id}/answers/@me	Channels/Messages	Set poll votes	answer_ids*	session_id
+GET	/channels/{channel_id}/polls/{message_id}/answers/{answer_id}	Channels/Messages	List poll answer voters		limit,after
+POST	/channels/{channel_id}/polls/{message_id}/expire	Channels/Messages	End poll		
+POST	/channels/{channel_id}/post-data	Channels	Get channel post data	thread_ids*	with_saved
+PUT	/channels/{channel_id}/recipients/{user_id}	Channels	Add group dm recipient		
+DELETE	/channels/{channel_id}/recipients/{user_id}	Channels	Remove group dm recipient	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	silent,delete_messages
+GET	/channels/{channel_id}/rtc-regions	Channels	List rtc regions		
+POST	/channels/{channel_id}/send-soundboard-sound	Soundboard	Send soundboard sound	sound_id*,source_guild_id	
+GET	/channels/{channel_id}/slowmode	Channels	Get channel slowmode state		
+POST	/channels/{channel_id}/tags	Channels	Create forum tag	name*,moderated,emoji_id,emoji_name	
+PUT	/channels/{channel_id}/tags/{tag_id}	Channels	Update forum tag	name*,moderated,emoji_id,emoji_name	
+DELETE	/channels/{channel_id}/tags/{tag_id}	Channels	Delete forum tag		
+GET	/channels/{channel_id}/thread-members	Channels	List thread members		with_member,after,limit
+PUT	/channels/{channel_id}/thread-members/@me	Channels	Join thread		
+DELETE	/channels/{channel_id}/thread-members/@me	Channels	Leave thread		
+PATCH	/channels/{channel_id}/thread-members/@me/settings	Channels	Update thread member settings	flags,muted,mute_config	
+GET	/channels/{channel_id}/thread-members/{user_id}	Channels	Get thread member		with_member
+PUT	/channels/{channel_id}/thread-members/{user_id}	Channels	Add thread member		
+DELETE	/channels/{channel_id}/thread-members/{user_id}	Channels	Remove thread member		
+POST	/channels/{channel_id}/threads	Channels	Start thread	name,type,auto_archive_duration,rate_limit_per_user,invitable,applied_tags,message	
+GET	/channels/{channel_id}/threads/archived/private	Channels	List private archived threads		before,limit
+GET	/channels/{channel_id}/threads/archived/public	Channels	List public archived threads		before,limit
+GET	/channels/{channel_id}/threads/search	Channels	Search threads		name,slop,tag,tag_setting,archived,sort_by,sort_order,limit,offset,max_id,min_id,with_saved
+POST	/channels/{channel_id}/typing	Channels/Messages	Indicate typing		
+GET	/channels/{channel_id}/users/@me/threads/archived/private	Channels	List joined private archived threads		before,limit
+GET	/channels/{channel_id}/webhooks	Webhooks	List channel webhooks		
+POST	/channels/{channel_id}/webhooks	Webhooks	Create webhook	name*,avatar	
+GET	/discovery/categories	Discovery	List discovery categories		
+GET	/discovery/guilds	Discovery	Search discovery guilds		query,category,language,tag,sort_by,limit,offset
+GET	/discovery/guilds/{guild_id}/channels/{channel_id}	Discovery	Get discovery channel preview		
+POST	/discovery/guilds/{guild_id}/join	Discovery	Join discovery guild		
+POST	/discovery/guilds/{guild_id}/visit	Discovery	Visit discovery guild		
+POST	/donations/cancel	Donations	Cancel donation with link	token*	
+POST	/donations/checkout	Donations	Create donation checkout	email,amount_cents*,currency*,interval*	
+GET	/donations/manage	Donations	Manage donation		token
+POST	/donations/manage	Donations	Redeem donation magic link		token
+POST	/donations/request-link	Donations	Request donation magic link	email*	
+GET	/emojis/{emoji_id}/metadata	Emojis	Get emoji metadata		
+GET	/emojis/{emoji_id}/source	Emojis	Get emoji source		
+GET	/experiments	Experiments	Get experiments		
+GET	/gateway/bot	Gateway	Get gateway bot		
+GET	/gifs/featured	GIFs	Get featured gifs		locale
+POST	/gifs/register-share	GIFs	Register gifs share	id*,q,locale	
+GET	/gifs/search	GIFs	Search gifs		q,locale
+GET	/gifs/suggest	GIFs	Get gifs search suggestions		q,locale
+GET	/gifs/trending	GIFs	Get trending gifs		locale
+GET	/gifts/{code}	Gifts	Get gift code		
+POST	/gifts/{code}/redeem	Gifts	Redeem gift code		
+POST	/guilds	Guilds	Create guild	name*,icon,empty_features,template	
+GET	/guilds/{guild_id}	Guilds	Get guild		
+PATCH	/guilds/{guild_id}	Guilds	Update guild	name,icon,system_channel_id,system_channel_flags,afk_channel_id,afk_timeout,default_message_notifications,verification_level,mfa_level,nsfw_level,nsfw,content_warning_level,content_warning_text,explicit_content_filter,banner,splash,embed_splash,splash_card_alignment,features,message_history_cutoff,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+GET	/guilds/{guild_id}/audit-logs	Guilds	List guild audit logs		limit,before,after,user_id,action_type
+GET	/guilds/{guild_id}/bans	Guilds	List guild bans		
+GET	/guilds/{guild_id}/bans/{user_id}	Guilds	Get guild ban		
+PUT	/guilds/{guild_id}/bans/{user_id}	Guilds	Ban guild member	delete_message_days,delete_message_seconds,reason,ban_duration_seconds	
+DELETE	/guilds/{guild_id}/bans/{user_id}	Guilds	Unban guild member		
+GET	/guilds/{guild_id}/channels	Guilds	List guild channels		
+POST	/guilds/{guild_id}/channels	Guilds	Create guild channel	topic,url,parent_id,bitrate,user_limit,voice_connection_limit,permission_overwrites,rate_limit_per_user,nsfw,nsfw_override,content_warning_level,content_warning_text,type,name,default_auto_archive_duration,default_thread_rate_limit_per_user,available_tags,default_reaction_emoji,default_sort_order,default_tag_setting,flags,default_forum_layout	
+PATCH	/guilds/{guild_id}/channels	Guilds	Update guild channel positions		
+POST	/guilds/{guild_id}/delete	Guilds	Delete guild	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/guilds/{guild_id}/discovery	Discovery	Apply for discovery	description*,category_type*,primary_language,custom_tags	
+PATCH	/guilds/{guild_id}/discovery	Discovery	Edit discovery application	description,category_type,primary_language,custom_tags	
+DELETE	/guilds/{guild_id}/discovery	Discovery	Withdraw discovery application		
+GET	/guilds/{guild_id}/discovery	Discovery	Get discovery status		
+POST	/guilds/{guild_id}/emojis	Guilds	Create guild emoji	name*,image*	
+GET	/guilds/{guild_id}/emojis	Guilds	List guild emojis		
+POST	/guilds/{guild_id}/emojis/bulk	Guilds	Bulk create guild emojis	emojis*	
+POST	/guilds/{guild_id}/emojis/clone	Guilds	Clone guild emoji	source_emoji_id*	
+PATCH	/guilds/{guild_id}/emojis/{emoji_id}	Guilds	Update guild emoji	name*	
+DELETE	/guilds/{guild_id}/emojis/{emoji_id}	Guilds	Delete guild emoji		purge
+GET	/guilds/{guild_id}/invites	Invites	List guild invites		
+GET	/guilds/{guild_id}/members	Guilds	List guild members		limit,after
+POST	/guilds/{guild_id}/members-search	Guilds	Search guild members	query,limit,offset,role_ids,joined_at_gte,joined_at_lte,join_source_type,source_invite_code,is_bot,user_created_at_gte,user_created_at_lte,sort_by,sort_order	
+GET	/guilds/{guild_id}/members/@me	Guilds	Get current guild member		
+PATCH	/guilds/{guild_id}/members/@me	Guilds	Update current guild member	nick,avatar,banner,bio,pronouns,accent_color,profile_flags,mention_flags,mute,deaf,communication_disabled_until,timeout_reason,channel_id,connection_id	
+PUT	/guilds/{guild_id}/members/@me/roles/{role_id}	Guilds	Add current guild member role		
+DELETE	/guilds/{guild_id}/members/@me/roles/{role_id}	Guilds	Remove current guild member role		
+GET	/guilds/{guild_id}/members/{user_id}	Guilds	Get guild member		
+PATCH	/guilds/{guild_id}/members/{user_id}	Guilds	Update guild member	nick,roles,avatar,banner,bio,pronouns,accent_color,profile_flags,mention_flags,mute,deaf,communication_disabled_until,timeout_reason,channel_id,connection_id	
+DELETE	/guilds/{guild_id}/members/{user_id}	Guilds	Remove guild member		
+PUT	/guilds/{guild_id}/members/{user_id}/roles/{role_id}	Guilds	Add guild member role		
+DELETE	/guilds/{guild_id}/members/{user_id}/roles/{role_id}	Guilds	Remove guild member role		
+GET	/guilds/{guild_id}/roles	Guilds	List guild roles		
+POST	/guilds/{guild_id}/roles	Guilds	Create guild role	name*,color,permissions,icon,unicode_emoji,icon_source_role_id	
+PATCH	/guilds/{guild_id}/roles	Guilds	Update guild role positions		
+PATCH	/guilds/{guild_id}/roles/hoist-positions	Guilds	Update role hoist positions		
+DELETE	/guilds/{guild_id}/roles/hoist-positions	Guilds	Reset role hoist positions		
+GET	/guilds/{guild_id}/roles/member-counts	Guilds	Get guild role member counts		
+PATCH	/guilds/{guild_id}/roles/{role_id}	Guilds	Update guild role	name,color,permissions,hoist,hoist_position,mentionable,icon,unicode_emoji	
+DELETE	/guilds/{guild_id}/roles/{role_id}	Guilds	Delete guild role		
+PUT	/guilds/{guild_id}/self-assignable-roles	Guilds	Update guild self assignable roles	sections*	
+GET	/guilds/{guild_id}/soundboard-sounds	Soundboard	List guild soundboard sounds		
+POST	/guilds/{guild_id}/soundboard-sounds	Soundboard	Create guild soundboard sound	name*,sound*,volume,emoji_id,emoji_name	
+GET	/guilds/{guild_id}/soundboard-sounds/{sound_id}	Soundboard	Get guild soundboard sound		
+PATCH	/guilds/{guild_id}/soundboard-sounds/{sound_id}	Soundboard	Update guild soundboard sound	name,volume,emoji_id,emoji_name	
+DELETE	/guilds/{guild_id}/soundboard-sounds/{sound_id}	Soundboard	Delete guild soundboard sound		
+POST	/guilds/{guild_id}/stickers	Guilds	Create guild sticker	name*,description,tags,image*	
+GET	/guilds/{guild_id}/stickers	Guilds	List guild stickers		
+POST	/guilds/{guild_id}/stickers/bulk	Guilds	Bulk create guild stickers	stickers*	
+POST	/guilds/{guild_id}/stickers/clone	Guilds	Clone guild sticker	source_sticker_id*	
+PATCH	/guilds/{guild_id}/stickers/{sticker_id}	Guilds	Update guild sticker	name*,description,tags	
+DELETE	/guilds/{guild_id}/stickers/{sticker_id}	Guilds	Delete guild sticker		purge
+GET	/guilds/{guild_id}/threads/active	Channels	List guild active threads		
+POST	/guilds/{guild_id}/transfer-ownership	Guilds	Transfer guild ownership	new_owner_id*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+GET	/guilds/{guild_id}/vanity-url	Guilds	Get guild vanity url		
+PATCH	/guilds/{guild_id}/vanity-url	Guilds	Update guild vanity url	code	
+GET	/guilds/{guild_id}/voice-states/@me	Guilds	Get current user voice state		
+PATCH	/guilds/{guild_id}/voice-states/@me	Guilds	Update current user voice state	channel_id*,suppress,request_to_speak_timestamp,silent	
+GET	/guilds/{guild_id}/voice-states/{user_id}	Guilds	Get user voice state		
+PATCH	/guilds/{guild_id}/voice-states/{user_id}	Guilds	Update user voice state	channel_id*,suppress	
+GET	/guilds/{guild_id}/webhooks	Webhooks	List guild webhooks		
+GET	/harvest-downloads/{harvest_id}	Users	Download data harvest archive		token
+GET	/instance/badges	Instance	List instance badges		ids,after,limit,version
+PUT	/instance/setup/account-identity	Instance	Set instance account identity	mode*,tag_style,setup_token	
+POST	/instance/setup/token-checks	Instance	Check instance setup token	setup_token*	
+GET	/invites/{invite_code}	Invites	Get invite		
+POST	/invites/{invite_code}	Invites	Accept invite		
+DELETE	/invites/{invite_code}	Invites	Delete invite		
+POST	/invites/{invite_code}/visit	Invites	Visit invite guild		
+GET	/ip	Geolocation	Get client geolocation		
+GET	/klipy/featured	GIFs (Deprecated)	Get featured klipy		locale
+POST	/klipy/register-share	GIFs (Deprecated)	Register klipy share	id*,q,locale	
+GET	/klipy/search	GIFs (Deprecated)	Search klipy		q,locale
+GET	/klipy/suggest	GIFs (Deprecated)	Get klipy search suggestions		q,locale
+GET	/klipy/trending-gifs	GIFs (Deprecated)	Get trending klipy		locale
+GET	/oauth2/@me	OAuth2	Get current user oauth2		
+GET	/oauth2/@me/authorizations	OAuth2	List user oauth2 authorizations		
+POST	/oauth2/@me/authorizations/revoke	OAuth2	Bulk delete user oauth2 authorizations	application_ids*	
+DELETE	/oauth2/@me/authorizations/{application_id}	OAuth2	Delete user oauth2 authorization		
+POST	/oauth2/applications	OAuth2	Create oauth application	name*,redirect_uris,bot_public,bot_require_code_grant	
+GET	/oauth2/applications/@me	OAuth2	Get oauth applications me		
+GET	/oauth2/applications/{id}	OAuth2	Get oauth application		
+PATCH	/oauth2/applications/{id}	OAuth2	Update oauth application	name,bot_public,bot_require_code_grant,redirect_uris	
+DELETE	/oauth2/applications/{id}	OAuth2	Delete oauth application	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+PATCH	/oauth2/applications/{id}/bot	OAuth2	Update bot profile	username,discriminator,avatar,banner,bio,bot_flags	
+POST	/oauth2/applications/{id}/bot/reset-token	OAuth2	Reset bot token	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/oauth2/applications/{id}/client-secret/reset	OAuth2	Reset client secret	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+GET	/oauth2/applications/{id}/public	OAuth2	Get public application		
+POST	/oauth2/authorize/consent	OAuth2	Provide oauth2 consent	response_type,client_id*,redirect_uri,scope*,state,guild_id,channel_id,permissions,code_challenge,code_challenge_method	
+POST	/oauth2/introspect	OAuth2	Introspect oauth2 token	token*,client_id,client_secret	
+POST	/oauth2/token	OAuth2	Exchange oauth2 token	grant_type,code,redirect_uri,client_id,client_secret,code_verifier,refresh_token	
+POST	/oauth2/token/revoke	OAuth2	Revoke oauth2 token	token*,client_id,client_secret,token_type_hint	
+GET	/oauth2/userinfo	OAuth2	Get oauth2 userinfo		
+GET	/operator-pass/certificates/{token}	Operator Pass	Get operator pass certificate		
+GET	/operator-pass/certificates/{token}/pdf	Operator Pass	Get operator pass certificate pdf		
+POST	/operator-pass/checkout	Operator Pass	Create operator pass checkout	quantity,country_code,quote,delivery_consent,certificate_names,wall_name,wall_opt_out,labs_greeting,consent_locale,age_confirmed,is_business,cnpj	
+PUT	/operator-pass/labs-greeting	Operator Pass	Update operator pass labs greeting	greeting*	
+PUT	/operator-pass/labs-operators	Operator Pass	Update operator pass labs operators	show_operators*	
+POST	/operator-pass/labs/join	Operator Pass	Join operator pass labs		
+GET	/operator-pass/listing	Operator Pass	Get operator pass listing		
+PUT	/operator-pass/listing	Operator Pass	Update operator pass listing	wall_name,wall_opt_out*,wall_quote,keep_as_is,release_list_opt_in	
+GET	/operator-pass/offers/{offer_id}	Operator Pass	Get operator pass offer		
+DELETE	/operator-pass/offers/{offer_id}	Operator Pass	Withdraw operator pass offer		
+POST	/operator-pass/offers/{offer_id}/accept	Operator Pass	Accept operator pass offer	accept_terms*,wall_name,wall_opt_out,labs_greeting	
+POST	/operator-pass/offers/{offer_id}/decline	Operator Pass	Decline operator pass offer		
+GET	/operator-pass/passes	Operator Pass	List operator passes		
+POST	/operator-pass/passes/{pass_id}/certificate-link/reset	Operator Pass	Reset operator pass certificate link		
+POST	/operator-pass/passes/{pass_id}/offers	Operator Pass	Create operator pass offer	recipient_id,username,discriminator,confirm_last_pass	
+POST	/operator-pass/passes/{pass_id}/withdraw	Operator Pass	Withdraw operator pass	name*	
+GET	/operator-pass/purchases	Operator Pass	List operator pass purchases		session_id
+POST	/operator-pass/purchases/{purchase_id}/withdraw	Operator Pass	Withdraw operator pass purchase	name*	
+GET	/operator-pass/releases/latest	Operator Pass	Get operator pass latest release		
+GET	/operator-pass/state	Operator Pass	Get operator pass state		country_code
+POST	/operator-pass/visionary/turn-on	Operator Pass	Turn on operator pass visionary	certificate_name*,show_badge*,wall,labs_greeting,terms_accepted*,age_confirmed*,terms_version*,box_text_version*,consent_locale	
+GET	/operator-pass/wall	Operator Pass	Get operator pass wall		
+POST	/premium/cancel-pending-subscription-change	Premium	Cancel pending subscription change		
+POST	/premium/cancel-subscription	Premium	Cancel subscription		
+POST	/premium/change-subscription	Premium	Change subscription billing cycle	billing_cycle*,effective_at	
+GET	/premium/current-subscription-price	Premium	Get current subscription price		
+POST	/premium/customer-portal	Premium	Create customer portal		
+POST	/premium/grace/end	Premium	End premium grace period		
+PATCH	/premium/perks-disabled	Premium	Set premium perks disabled	disabled*	
+GET	/premium/price-ids	Premium	Get price ids		country_code,distribution
+POST	/premium/reactivate-subscription	Premium	Reactivate subscription		
+GET	/premium/refund-eligibility	Billing	Get self serve refund eligibility		
+POST	/premium/refund-latest	Billing	Self serve refund latest purchase		
+GET	/premium/state	Premium	Get premium state		country_code,distribution
+GET	/premium/store	Premium	Get store billing context		
+POST	/premium/store/app-store/transactions	Premium	Claim app store transaction	signed_transaction*,gift_links	
+POST	/premium/store/google-play/purchases	Premium	Claim google play purchase	purchase_token*,product_id*,package_name,gift_links	
+GET	/premium/store/purchases	Premium	List store purchases		
+DELETE	/premium/store/purchases/{purchase_id}	Premium	Release store purchase	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/premium/switch-to-list-price	Premium	Switch subscription to list price		
+POST	/premium/visionary/rejoin	Premium	Rejoin visionary guild		
+GET	/premium/withdrawals	Billing	List plutonium withdrawals		
+POST	/premium/withdrawals/{purchase_id}	Billing	Withdraw plutonium purchase	name*,quoted_at	
+POST	/read-states/ack	Read States	Ack read states	read_states*	
+POST	/read-states/ack-bulk	Read States	Ack bulk messages	read_states*	
+POST	/reports/dsa	Reports	Create dsa report	ticket,reporter_country_of_residence,revision_hash,steps,good_faith_confirmed,locale,additional_info,reporter_full_legal_name,report_type,message_link,reported_user_tag,user_id,user_tag,guild_id,invite_code	
+POST	/reports/dsa/email/send	Reports	Send dsa report email	email*	
+POST	/reports/dsa/email/verify	Reports	Verify dsa report email	email*,code*	
+POST	/reports/flows/guild/submissions	Reports	Submit guild report flow	revision_hash*,steps*,locale,guild_id*,invite_code	
+POST	/reports/flows/message/submissions	Reports	Submit message report flow	revision_hash*,steps*,locale,channel_id*,message_id*,saved_item_id	
+POST	/reports/flows/user/submissions	Reports	Submit user report flow	revision_hash*,steps*,locale,user_id*,guild_id	
+GET	/reports/flows/{target_type}	Reports	Get report flow		surface,locale
+POST	/search/messages	Search	Search messages	hits_per_page,page,cursor,max_id,min_id,content,contents,exact_phrases,channel_id,exclude_channel_id,author_type,exclude_author_type,author_id,exclude_author_id,mentions,exclude_mentions,mention_everyone,pinned,has,exclude_has,embed_type,exclude_embed_type,embed_provider,exclude_embed_provider,link_hostname,exclude_link_hostname,attachment_filename,exclude_attachment_filename,attachment_extension,exclude_attachment_extension,sort_by,sort_order,include_nsfw,scope,context_channel_id,context_guild_id,channel_ids	with_saved
+GET	/signed-downloads/{filename}	Admin	Download admin signed file		token
+GET	/soundboard-default-sounds	Soundboard	List default soundboard sounds		
+GET	/soundboard-sounds/{sound_id}/guild/{guild_id}	Soundboard	Get soundboard sound guild		
+POST	/stage-instances	Channels	Create stage instance	channel_id*,topic*,privacy_level,send_start_notification,guild_scheduled_event_id	
+GET	/stage-instances/{channel_id}	Channels	Get stage instance		
+PATCH	/stage-instances/{channel_id}	Channels	Update stage instance	topic,privacy_level	
+DELETE	/stage-instances/{channel_id}	Channels	Delete stage instance		disconnect_all
+GET	/stickers/{sticker_id}/metadata	Stickers	Get sticker metadata		
+GET	/stickers/{sticker_id}/source	Stickers	Get sticker source		
+GET	/streams/{stream_key}/preview	Channels	Get stream preview		
+POST	/streams/{stream_key}/preview	Channels	Upload stream preview	channel_id*,thumbnail*,content_type	
+DELETE	/streams/{stream_key}/preview	Channels	Delete stream preview		
+POST	/streams/{stream_key}/preview/upload-url	Channels	Create stream preview upload url	channel_id*,content_type	
+PATCH	/streams/{stream_key}/stream	Channels	Update stream region	region	
+POST	/stripe/checkout/gift	Billing	Create gift checkout session	price_id*,country_code,client_geoip_country_code,eu_withdrawal_waiver_accepted,payment_method,is_business,cnpj,distribution,distribution_token,quantity,gift_links	
+POST	/stripe/checkout/subscription	Billing	Create checkout session	price_id*,country_code,client_geoip_country_code,eu_withdrawal_waiver_accepted,payment_method,is_business,cnpj,distribution,distribution_token,quantity,gift_links	
+POST	/stripe/webhook	Billing	Process stripe webhook		
+GET	/tenor/featured	GIFs (Deprecated)	Get featured tenor		locale
+POST	/tenor/register-share	GIFs (Deprecated)	Register tenor share	id*,q,locale	
+GET	/tenor/search	GIFs (Deprecated)	Search tenor		q,locale
+GET	/tenor/suggest	GIFs (Deprecated)	Get tenor search suggestions		q,locale
+GET	/tenor/trending-gifs	GIFs (Deprecated)	Get trending tenor		locale
+POST	/unfurl	Debug	Debug unfurl	url*	
+GET	/users/@me	Users	Get current user		
+PATCH	/users/@me	Users	Update current user	username,discriminator,global_name,email,new_password,password,avatar,banner,bio,pronouns,accent_color,timezone,timezone_privacy_flags,hidden_profile_badges,premium_badge_hidden,premium_badge_masked,premium_badge_timestamp_hidden,premium_badge_sequence_hidden,operator_pass_badge_hidden,operator_pass_badge_timestamp_hidden,operator_pass_badge_count_hidden,premium_enabled_override,has_dismissed_premium_onboarding,has_unread_gift_inventory,mention_flags,email_token,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+DELETE	/users/@me/age-range	Users	Remove age range		
+POST	/users/@me/age-range	Users	Submit age range	key_id*,assertion*,client_data*	
+POST	/users/@me/age-range/play-integrity	Users	Submit play integrity age range	package_name*,integrity_token*,client_data*	
+POST	/users/@me/app-attest/challenge	Users	Create app attest challenge	purpose*	
+POST	/users/@me/app-attest/keys	Users	Register app attest key	key_id*,attestation*,challenge*	
+GET	/users/@me/applications	OAuth2	List user applications		
+POST	/users/@me/attachment-token	Messages	Create attachment token	url*	
+DELETE	/users/@me/authorized-ips	Users	Forget authorized ips	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+GET	/users/@me/billing/documents	Billing	List billing documents		before,limit
+GET	/users/@me/billing/documents/{document_id}/pdf	Billing	Download billing document		
+GET	/users/@me/channels	Users	List private channels		
+POST	/users/@me/channels	Users	Create private channel	recipient_id,recipients	
+POST	/users/@me/channels/messages/preload	Users	Preload messages for channels alt	channels*	
+PUT	/users/@me/channels/{channel_id}/pin	Users	Pin direct message channel		
+DELETE	/users/@me/channels/{channel_id}/pin	Users	Unpin direct message channel		
+POST	/users/@me/claim	Users	Claim account	email,password	
+GET	/users/@me/connections	Connections	List connections		
+POST	/users/@me/connections	Connections	Initiate connection	type*,identifier*,visibility_flags	
+POST	/users/@me/connections/bluesky/authorize	Connections	Authorize bluesky connection	handle*	
+POST	/users/@me/connections/oauth/{provider_id}/authorize	Connections	Authorize oauth connection		
+PATCH	/users/@me/connections/reorder	Connections	Reorder connections	connection_ids*	
+POST	/users/@me/connections/verify	Connections	Verify and create connection	initiation_token*,visibility_flags	
+PATCH	/users/@me/connections/{type}/{connection_id}	Connections	Update connection	visibility_flags,sort_order	
+DELETE	/users/@me/connections/{type}/{connection_id}	Connections	Delete connection		
+PUT	/users/@me/date-of-birth	Users	Set user date of birth	date_of_birth*	
+POST	/users/@me/date-of-birth/skip	Users	Skip user date of birth		
+POST	/users/@me/delete	Users	Delete current user account	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge,immediate,delete_messages	
+POST	/users/@me/disable	Users	Disable current user account	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/users/@me/email-change/apply	Users	Apply email change	email_token*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/users/@me/email-change/bounced/request-new	Users	Request bounced email replacement	new_email*	
+POST	/users/@me/email-change/bounced/resend-new	Users	Resend bounced email replacement code	ticket*	
+POST	/users/@me/email-change/bounced/verify-new	Users	Verify bounced email replacement	ticket*,code*	
+POST	/users/@me/email-change/request-new	Users	Request new email address	ticket*,new_email*,original_proof*,new_password	
+POST	/users/@me/email-change/resend-new	Users	Resend new email confirmation	ticket*	
+POST	/users/@me/email-change/resend-original	Users	Resend original email confirmation	ticket*	
+POST	/users/@me/email-change/start	Users	Start email change		
+POST	/users/@me/email-change/verify-new	Users	Verify new email address	ticket*,code*,original_proof*	
+POST	/users/@me/email-change/verify-original	Users	Verify original email address	ticket*,code*	
+POST	/users/@me/email-verification/confirm	Users	Confirm email verification	code*	
+POST	/users/@me/email-verification/send	Users	Send email verification code		
+PUT	/users/@me/entrance-sound-selections	Users	Set entrance sound selection	scope_id*,sound_id*	
+GET	/users/@me/entrance-sounds	Users	List entrance sounds		
+POST	/users/@me/entrance-sounds	Users	Upload entrance sound	name*,audio*	
+PATCH	/users/@me/entrance-sounds/{sound_id}	Users	Rename entrance sound	name*	
+DELETE	/users/@me/entrance-sounds/{sound_id}	Users	Delete entrance sound		
+POST	/users/@me/favorite-gifs/resolve	Saved Media	Resolve gif urls	urls*	
+GET	/users/@me/favorites	Favorites	List favorite items		cursor,limit,kind
+POST	/users/@me/favorites	Favorites	Favorite item	source*,kind,name,alt_text,tags,preview,nonce,favorited_at	
+GET	/users/@me/favorites/boot	Favorites	Boot favorite items		cursor
+POST	/users/@me/favorites/bulk-delete	Favorites	Bulk unfavorite items	item_ids*	
+GET	/users/@me/favorites/search	Favorites	Search favorite items		q,kind,limit,cursor,guild_id,channel_id,author_id,has
+GET	/users/@me/favorites/state	Favorites	Get favorites state		
+POST	/users/@me/favorites/upload	Favorites	Upload favorite item		
+GET	/users/@me/favorites/{item_id}	Favorites	Get favorite item		
+PATCH	/users/@me/favorites/{item_id}	Favorites	Update favorite item	name,alt_text,tags	
+DELETE	/users/@me/favorites/{item_id}	Favorites	Unfavorite item		
+PUT	/users/@me/favorites/{item_id}/file	Favorites	Restore favorite file		
+GET	/users/@me/gifts	Users	List user gifts		
+POST	/users/@me/gifts/links	Users	Create user gift links	duration_type,duration_quantity,codes,count,recipient_user_id,guild_id,non_premium_only,expires_in,idempotency_key	
+PATCH	/users/@me/gifts/{code}	Users	Update user gift claim rules	recipient_user_id,guild_id,non_premium_only	
+POST	/users/@me/gifts/{code}/link	Users	Create user gift link	expires_in	
+DELETE	/users/@me/gifts/{code}/link	Users	Delete user gift link		
+GET	/users/@me/guild-visits	Users	List my guild visits		
+DELETE	/users/@me/guild-visits/{guild_id}	Users	Leave guild visit		
+POST	/users/@me/guild-visits/{guild_id}/join	Users	Join visited guild		
+GET	/users/@me/guilds	Guilds	List guilds		before,after,limit,with_counts
+PATCH	/users/@me/guilds/@me/settings	Users	Update dm notification settings	message_notifications,muted,mute_config,mobile_push,suppress_everyone,suppress_roles,hide_muted_channels,channel_overrides,unread_badges,join_sound	
+DELETE	/users/@me/guilds/{guild_id}	Guilds	Leave guild	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	delete_messages
+POST	/users/@me/guilds/{guild_id}/messages/bulk-delete-mine	Guilds	Bulk delete my messages in guild	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+PATCH	/users/@me/guilds/{guild_id}/settings	Users	Update guild settings for user	message_notifications,muted,mute_config,mobile_push,suppress_everyone,suppress_roles,hide_muted_channels,channel_overrides,unread_badges,join_sound	
+POST	/users/@me/harvest	Users	Request data harvest		
+POST	/users/@me/harvest/filtered	Users	Request filtered data harvest	scope,include_dms,include_dms_closed,include_group_dms,include_guilds,guild_filter_mode,excluded_guild_ids,included_guild_ids,start_date,end_date	
+GET	/users/@me/harvest/latest	Users	Get latest data harvest		
+GET	/users/@me/harvest/{harvest_id}	Users	Get data harvest status		
+GET	/users/@me/harvest/{harvest_id}/download	Users	Get data harvest download url		
+GET	/users/@me/legacy-sounds	Users	List legacy sounds		
+DELETE	/users/@me/legacy-sounds/{sound_id}	Users	Delete legacy sound		
+GET	/users/@me/memes	Saved Media	List favorite memes		
+POST	/users/@me/memes	Saved Media	Create meme from url	alt_text,tags,url*,gif_slug,gif_provider,media,name	
+GET	/users/@me/memes/{meme_id}	Saved Media	Get favorite meme		
+PATCH	/users/@me/memes/{meme_id}	Saved Media	Update favorite meme	name,alt_text,tags	
+DELETE	/users/@me/memes/{meme_id}	Saved Media	Delete favorite meme		
+GET	/users/@me/mentions	Users	List mentions for current user		limit,roles,everyone,guilds,before,guild_id,with_saved
+POST	/users/@me/mentions/read	Users	Mark mentions read	message_ids*	
+DELETE	/users/@me/mentions/{message_id}	Users	Delete mention		
+POST	/users/@me/messages/bulk-delete-mine	Users	Bulk delete my messages	scope,include_dms,include_dms_closed,include_group_dms,include_guilds,guild_filter_mode,excluded_guild_ids,included_guild_ids,start_date,end_date,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/users/@me/messages/delete	Users	Request bulk message deletion	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+DELETE	/users/@me/messages/delete	Users	Cancel bulk message deletion		
+POST	/users/@me/mfa/backup-codes	Users	Get backup codes mfa	regenerate*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/users/@me/mfa/backup-codes/challenge	Users	Start backup codes challenge		
+POST	/users/@me/mfa/backup-codes/challenge/regenerate	Users	Regenerate backup codes challenge	ticket*,verification_proof*	
+POST	/users/@me/mfa/backup-codes/challenge/resend	Users	Resend backup codes challenge	ticket*	
+POST	/users/@me/mfa/backup-codes/challenge/verify	Users	Verify backup codes challenge	ticket*,code*	
+POST	/users/@me/mfa/totp/disable	Users	Disable totp mfa	code*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/users/@me/mfa/totp/enable	Users	Enable totp mfa	secret*,code*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+GET	/users/@me/mfa/webauthn/credentials	Users	List webauthn credentials		
+POST	/users/@me/mfa/webauthn/credentials	Users	Register webauthn credential	response*,challenge*,name*	
+POST	/users/@me/mfa/webauthn/credentials/registration-options	Users	Get webauthn registration options	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	rp_id
+PATCH	/users/@me/mfa/webauthn/credentials/{credential_id}	Users	Update webauthn credential	name*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+DELETE	/users/@me/mfa/webauthn/credentials/{credential_id}	Users	Delete webauthn credential	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+GET	/users/@me/mfa/webauthn/migration	Users	Get webauthn migration		
+POST	/users/@me/mfa/webauthn/migration	Users	Complete webauthn migration	response*,challenge*	
+POST	/users/@me/mfa/webauthn/migration/registration-options	Users	Get webauthn migration registration options		
+PUT	/users/@me/mfa/webauthn/two-factor	Users	Set webauthn two factor	enabled*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/users/@me/mobile-devices	Users	Register mobile push device	platform*,token*,user_agent,app_id,provider_environment,encryption_key,auth_secret	
+GET	/users/@me/mobile-devices	Users	List mobile push devices		
+POST	/users/@me/mobile-devices/unregister	Users	Unregister mobile push device	platform*,token*,app_id,provider_environment	
+DELETE	/users/@me/mobile-devices/{device_id}	Users	Delete mobile push device		
+GET	/users/@me/notes	Users	List current user notes		
+GET	/users/@me/notes/{target_id}	Users	Get note on user		
+PUT	/users/@me/notes/{target_id}	Users	Set note on user	note	
+POST	/users/@me/passkey-bridge	Users	Start passkey bridge sudo	runner*,nonce_hash*	
+POST	/users/@me/passkey-bridge/{ceremony_id}/redeem	Users	Redeem passkey bridge sudo	nonce*,completion_code*	
+POST	/users/@me/password	Users	Update current user password	new_password*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/users/@me/password-change/complete	Users	Complete password change	ticket*,verification_proof*,new_password*,password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/users/@me/password-change/resend	Users	Resend password change code	ticket*	
+POST	/users/@me/password-change/start	Users	Start password change		
+POST	/users/@me/password-change/verify	Users	Verify password change code	ticket*,code*	
+POST	/users/@me/play-integrity/challenge	Users	Create play integrity challenge		
+POST	/users/@me/preload-messages	Users	Preload messages for channels	channels*	
+POST	/users/@me/premium/reset	Users	Reset current user premium state		
+POST	/users/@me/profile-badges/preview	Users	Preview profile badges	hidden_profile_badges,premium_badge_masked,premium_badge_timestamp_hidden,operator_pass_badge_timestamp_hidden,operator_pass_badge_count_hidden,premium_badge_hidden,premium_badge_sequence_hidden,operator_pass_badge_hidden	
+POST	/users/@me/push/rotate	Users	Rotate push subscription	old_endpoint*,endpoint*,keys*,user_agent,installed_app	
+POST	/users/@me/push/subscribe	Users	Subscribe to push notifications	endpoint*,keys*,user_agent,installed_app	
+GET	/users/@me/push/subscriptions	Users	List push subscriptions		
+DELETE	/users/@me/push/subscriptions/{subscription_id}	Users	Unsubscribe from push notifications		
+GET	/users/@me/recovery-kit	Users	Get recovery kit status		
+POST	/users/@me/recovery-kit	Users	Create recovery kit	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+GET	/users/@me/relationships	Users	List user relationships		
+POST	/users/@me/relationships	Users	Send friend request by tag	username*,discriminator	
+POST	/users/@me/relationships/bulk-ignore	Users	Bulk ignore friend requests	filter,max_account_age_seconds	
+POST	/users/@me/relationships/{user_id}	Users	Send friend request	staff_force_accept	
+PUT	/users/@me/relationships/{user_id}	Users	Accept or update friend request	type	
+DELETE	/users/@me/relationships/{user_id}	Users	Remove relationship		
+PATCH	/users/@me/relationships/{user_id}	Users	Update relationship nickname	nickname*	
+GET	/users/@me/saved-messages	Users	List saved messages		limit,before
+POST	/users/@me/saved-messages	Users	Save message	channel_id*,message_id*	
+DELETE	/users/@me/saved-messages/{message_id}	Users	Unsave message		
+GET	/users/@me/settings	Users	Get current user settings		
+PATCH	/users/@me/settings	Users	Update current user settings	flags,status,status_resets_at,status_resets_to,theme,guild_positions,locale,regional_format,restricted_guilds,bot_restricted_guilds,default_guilds_restricted,bot_default_guilds_restricted,inline_attachment_media,inline_embed_media,gif_auto_play,render_embeds,render_reactions,animate_emoji,animate_stickers,render_spoilers,message_display_compact,friend_source_flags,incoming_call_flags,group_dm_add_permission_flags,guild_folders,custom_status,afk_timeout,time_format,timestamp_format,developer_mode,trusted_domains,default_hide_muted_channels,sensitive_content_friend_dm_filter,sensitive_content_non_friend_dm_filter,sensitive_content_guild_filter,allow_mature_content_on_ios,staff_dm_access_user_ids,profile_privacy,default_share_voice_activity,privacy_setup_version,synced_preferences,synced_preferences_base_hash	
+PUT	/users/@me/settings/voice-activity-sharing	Users	Update voice activity sharing default	share_voice_activity*	
+DELETE	/users/@me/sso	Users	Unlink sso	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/users/@me/sso/link/start	Users	Start sso link	password,mfa_method,mfa_code,email_code_ticket,email_code,webauthn_response,webauthn_challenge	
+POST	/users/@me/sudo/email-code	Users	Send sudo email code		
+GET	/users/@me/sudo/mfa-methods	Users	List sudo mfa methods		
+POST	/users/@me/sudo/webauthn/authentication-options	Users	Get sudo webauthn authentication options		rp_id
+POST	/users/@me/terms-acceptance	Users	Accept updated terms		
+POST	/users/@me/themes	Themes	Create theme	css*	
+GET	/users/check-tag	Users	Check username tag availability		username,discriminator
+GET	/users/{target_id}/profile	Users	Get user profile		guild_id,with_mutual_friends,with_mutual_guilds
+GET	/users/{user_id}	Users	Get user by id		
+POST	/voice/channels/{channel_id}/entrance-sound	Voice	Play entrance sound	sound_id*	
+POST	/voice/fluxer-voice/outcome-reports	Voice	Create voice fluxer voice outcome report	connection_id*,engine*,native_unavailable*,native_stop*,host_exit*,outcome*,os*,app_version*,desktop_version*,qoe	
+POST	/voice/fluxer-voice/server-checks	Voice	Create voice fluxer voice server check	connection_id*,endpoint*	
+POST	/voice/join	Voice	Create voice join	server_id,region_id,endpoint*,api_key*,api_secret*,latitude,longitude,soft_connection_limit,public_ipv4,public_ipv6,backend	
+POST	/voice/join/preview	Voice	Preview voice join	public_ipv4,public_ipv6,region_id,cpu_count,memory_bytes,rexctl_version	
+GET	/voice/node	Voice	Get voice node		
+PATCH	/voice/node	Voice	Update voice node	endpoint,draining,latitude,longitude,soft_connection_limit,public_ipv4,public_ipv6,stopping,evacuate,stop_grace_ms	
+DELETE	/voice/node	Voice	Delete voice node		
+POST	/voice/p2p/connection-reports	Voice	Create voice p2p connection reports		
+PUT	/voice/public-keys	Voice	Publish voice public key	key_version*,public_key*,signature*	
+POST	/voice/{user_id}/match-public-key	Voice	Match voice public key	key_version*,public_key*	
+GET	/webhooks/{webhook_id}	Webhooks	Get webhook		
+PATCH	/webhooks/{webhook_id}	Webhooks	Update webhook	name,avatar,channel_id	
+DELETE	/webhooks/{webhook_id}	Webhooks	Delete webhook		
+GET	/webhooks/{webhook_id}/{token}	Webhooks	Get webhook with token		
+PATCH	/webhooks/{webhook_id}/{token}	Webhooks	Update webhook with token	name,avatar	
+DELETE	/webhooks/{webhook_id}/{token}	Webhooks	Delete webhook with token		
+POST	/webhooks/{webhook_id}/{token}	Webhooks	Execute webhook	content,embeds,poll,message_reference,allowed_mentions,flags,nonce,favorite_meme_id,favorite_item_id,sticker_ids,tts,username,avatar_url,attachments,thread_name,applied_tags	wait,thread_id
+POST	/webhooks/{webhook_id}/{token}/github	Webhooks	Execute github webhook	action,answer,check_run,check_suite,comment,commits,compare,discussion,forced,forkee,head_commit,issue,member,pull_request,ref_type,ref,release,repository,review,sender*	thread_id
+POST	/webhooks/{webhook_id}/{token}/instatus	Webhooks	Execute instatus webhook	meta,page,incident,maintenance,component_update,component	
+POST	/webhooks/{webhook_id}/{token}/libredesk	Webhooks	Execute libredesk webhook	event*,payload*	thread_id
+GET	/webhooks/{webhook_id}/{token}/messages/{message_id}	Webhooks	Get webhook message		thread_id
+PATCH	/webhooks/{webhook_id}/{token}/messages/{message_id}	Webhooks	Edit webhook message	content,embeds,flags,allowed_mentions	thread_id
+DELETE	/webhooks/{webhook_id}/{token}/messages/{message_id}	Webhooks	Delete webhook message		thread_id
+POST	/webhooks/{webhook_id}/{token}/slack	Webhooks	Execute slack webhook	text,username,icon_url,attachments	thread_id
