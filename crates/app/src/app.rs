@@ -159,6 +159,7 @@ pub fn key(acc: u32, id: &str) -> String {
 
 pub fn run() -> Result<(), slint::PlatformError> {
     let ui = Ui::new()?;
+    ui.global::<crate::Theme>().set_emoji(crate::fonts::setup().into());
     let store = Store::open(&platform::data_dir());
     let vault = Vault::new(&platform::data_dir());
     let http = rl_core::rest::http_client();
@@ -730,7 +731,7 @@ impl App {
             Some('#') if server.is_some() => for c in st.channels.values().filter(|c| c.server == server && c.name.to_lowercase().starts_with(&q) && c.kind != rl_core::ChannelKind::Category) { found.push((format!("#{}", c.name), format!("#{} ", c.name), None)) },
             Some(':') if q.len() >= 2 => {
                 for e in st.servers.values().flat_map(|s| &s.emojis).filter(|e| e.name.to_lowercase().contains(&q)) { found.push((e.name.clone(), format!(":{}: ", e.name), Some(e.url.clone()))) }
-                for e in emojis::iter().filter(|e| e.shortcodes().any(|s| s.starts_with(&q))).take(10) { found.push((format!("{} {}", e.as_str(), e.shortcode().unwrap_or(e.name())), format!("{} ", e.as_str()), None)) }
+                for e in emojis::iter().filter(|e| e.shortcodes().any(|s| s.starts_with(&q)) && crate::fonts::can_draw(e.as_str())).take(10) { found.push((format!("{} {}", e.as_str(), e.shortcode().unwrap_or(e.name())), format!("{} ", e.as_str()), None)) }
             }
             _ => {}
         }
@@ -885,7 +886,7 @@ impl App {
             }
         }
         let n = |e: &&emojis::Emoji| q.is_empty() || e.name().contains(&q) || e.shortcodes().any(|s| s.contains(&q));
-        out.extend(emojis::iter().filter(n).take(if q.is_empty() { 420 } else { 160 }).map(|e| EmojiItem { insert: e.as_str().into(), text: e.as_str().into(), name: e.name().into(), ..Default::default() }));
+        out.extend(emojis::iter().filter(n).filter(|e| crate::fonts::can_draw(e.as_str())).take(if q.is_empty() { 420 } else { 160 }).map(|e| EmojiItem { insert: e.as_str().into(), text: e.as_str().into(), name: e.name().into(), ..Default::default() }));
         self.ui.set_emojis(ModelRc::new(VecModel::from(out)));
     }
 

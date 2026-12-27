@@ -115,6 +115,34 @@ adb shell input tap $(px 52) $((bottom / 2)); sleep 3; alive "while playing"; dr
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2; alive "after comparing"
 echo "ok: compared filters"
 
+# ---- a message with words too long for the screen, and emoji Android keeps in different fonts
+say() { curl -s -XPOST localhost:9100/say -d "$1"; }
+mkdir -p /tmp/fonts; for f in $(adb shell ls /system/fonts | tr -d '\r' | grep -i emoji); do adb pull -q "/system/fonts/$f" /tmp/fonts/ > /dev/null; echo "$f: $(fc-scan -f '%{family} ' "/tmp/fonts/$f")"; done
+adb shell am force-stop $app; adb shell am start -W -n $app/.MainActivity; sleep 10
+bar=$(adb shell dumpsys window displays | grep -oE 'statusBars[^,]*frame=\[0,0\]\[[0-9]+,[0-9]+\]' | head -1 | grep -oE '[0-9]+\]$' | tr -d ']'); bar=${bar:-$(px 24)}
+adb shell input tap $(px 34) $((bar + $(px 98))); sleep 2; adb shell input tap $(px 180) $((bar + $(px 111))); sleep 4; drawn "channel"
+link=https://fluxer.com/channels/1577511606235955200/1582938135300000000/1582938135300000001
+say "{\"user\":\"103\",\"channel\":\"601\",\"text\":\"Get \`nvngx_dlssnvngx_dlssnvngx_dlssnvngx_dlssg.dll\` from $link and put it next to the game\\n> $link\\n- $link\"}"; sleep 3; drawn "long words"
+python3 -c "
+from PIL import Image
+i = Image.open('/tmp/screen.png').convert('RGB'); d = $(px 100) / 100; end = int($bottom - 64 * d)
+edge = {i.getpixel((x, y)) for x in range(i.width - int(8 * d), i.width - 2) for y in range(end - int(110 * d), end)}
+left = {i.getpixel((x, y)) for x in range(int(70 * d), int(200 * d)) for y in range(end - int(110 * d), end)}
+assert len(left) > 20, 'no message there'; assert len(edge) == 1, f'text reaches the edge: {len(edge)} colours'; print('ok: long words wrap')" || fail "long words"
+# Boxes are grey, so each emoji has to add its own colour.
+colour() {
+    adb exec-out screencap -p > /tmp/a.png; say "{\"user\":\"103\",\"channel\":\"601\",\"text\":\"$1\"}"; sleep 3; drawn "emoji $2"
+    python3 -c "
+from PIL import Image
+def n(p): return sum(1 for r, g, b in Image.open(p).convert('RGB').getdata() if $3)
+a, b = n('/tmp/a.png'), n('/tmp/screen.png'); print('$2 pixels:', a, b); assert b > a + 150" || fail "$2 isn't in colour"
+}
+colour "\\ud83c\\uddeb\\ud83c\\uddf7 \\ud83c\\uddeb\\ud83c\\uddf7 \\ud83c\\uddeb\\ud83c\\uddf7 \\ud83c\\uddeb\\ud83c\\uddf7" "flag of France" "b > 90 and b > 2 * max(r, 30) and b > 1.4 * g"
+colour "\\u2764 \\u2764 \\u2764 \\u2764" "plain heart" "r > 170 and g < 90 and b < 110"
+colour "\\ud83d\\udfe2 \\ud83d\\udfe2 \\ud83d\\udfe2 \\ud83d\\udfe2" "green circle" "g > 130 and r < 0.75 * g and b < 0.7 * g"
+echo "ok: emoji"
+adb shell input keyevent BACK; sleep 2
+
 # ---- your own camera, in a direct call: that needs no media server
 adb shell settings put system user_rotation 0; sleep 4
 say() { curl -s -XPOST localhost:9100/say -d "$1"; }

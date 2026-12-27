@@ -4,6 +4,7 @@ slint::include_modules!();
 
 pub mod app;
 mod calls;
+mod fonts;
 mod pics;
 mod render;
 #[cfg(any(target_os = "android", test))]

@@ -348,7 +348,8 @@ impl App {
             let colour = e.colour.as_deref().and_then(|c| theme::readable(c, pal.card, pal.dark)).unwrap_or(pal.accent);
             EmbedItem { site: e.site.as_str().into(), title: e.title.as_str().into(), url: e.url.clone().unwrap_or_default().into(), has_body: !body.is_empty(), body: md(&body), pic, has_pic: has, w, h, colour: rgb(colour) }
         }).collect();
-        let reacts = m.reactions.iter().map(|r| { let (pic, has) = self.pic(r.image.as_deref(), 48); ReactItem { key: r.key.as_str().into(), text: r.text.as_str().into(), pic, has_pic: has, count: r.count as i32, me: r.me } }).collect();
+        let reacts = m.reactions.iter().map(|r| { let (pic, has) = self.pic(r.image.as_deref(), 48); // Some arrive without the mark that asks for colour, such as a plain ❤.
+            let text = emojis::get(&r.text).map_or(r.text.as_str(), |e| e.as_str()); ReactItem { key: r.key.as_str().into(), text: text.into(), pic, has_pic: has, count: r.count as i32, me: r.me } }).collect();
         let (av, has) = self.pic(avatar.as_deref().filter(|_| head), 128);
         let at = chrono::DateTime::from_timestamp_millis(m.time).unwrap_or_default().with_timezone(&chrono::Local);
         let time = if self.list.is_some() { at.format("%-d %b %Y %H:%M").to_string() } else { at.format("%H:%M").to_string() };

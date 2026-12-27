@@ -19,6 +19,8 @@ export global Theme {
     out property <color> good: dark ? #3fb871 : #1c7f45;
     out property <color> warn: dark ? #eab13a : #9a6700;
     in property <float> scale: 1.0;
+    /// The font for text that is nothing but an emoji.
+    in property <string> emoji;
     // Seasonal
     in property <bool> particles;
     in property <[string]> glyphs;

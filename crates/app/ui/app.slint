@@ -677,7 +677,7 @@ export component App inherits Window {
                             x: mod(i, eg.per) * eg.cw; y: floor(i / eg.per) * 44px; width: eg.cw; height: 44px; border-radius: 8px; background: et.has-hover ? Theme.hover : transparent;
                             accessible-role: button; accessible-label: e.name;
                             if e.has-pic: Image { source: e.pic; width: 28px; height: 28px; image-fit: contain; }
-                            if !e.has-pic: Text { text: e.text; font-size: e.text.character-count > 4 ? 10px : 25px; color: Theme.text; width: 100%; horizontal-alignment: center; overflow: elide; }
+                            if !e.has-pic: Text { text: e.text; font-family: e.insert == e.text ? Theme.emoji : ""; font-size: e.text.character-count > 4 ? 10px : 25px; color: Theme.text; width: 100%; horizontal-alignment: center; overflow: elide; }
                             et := TouchArea { mouse-cursor: pointer; clicked => { root.act("emoji-pick", e.insert, ""); } }
                         }
                     }
