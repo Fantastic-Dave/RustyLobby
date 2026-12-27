@@ -60,8 +60,14 @@ pub struct Vault {
     sealed: Option<String>,
     salt: Option<String>,
     finger: Option<String>,
-    written: Option<Vec<Account>>,
+    written: Option<(Vec<Account>, String)>,
+    /// The proxy's password.
+    proxy: String,
 }
+
+/// What's inside once there's more than accounts. Without it the older, plain list is written.
+#[derive(Serialize, Deserialize)]
+struct Inside { accounts: Vec<Account>, proxy: String }
 
 fn random<const N: usize>() -> [u8; N] {
     let mut b = [0; N];
@@ -93,8 +99,12 @@ fn combine(system: Option<&[u8]>, password: Option<&Key>) -> Key {
 
 impl Vault {
     pub fn new(dir: &Path) -> Self {
-        Vault { path: dir.join("vault.json"), key: None, sealed: None, salt: None, finger: None, written: None }
+        Vault { path: dir.join("vault.json"), key: None, sealed: None, salt: None, finger: None, written: None, proxy: String::new() }
     }
+
+    pub fn proxy(&self) -> &str { &self.proxy }
+    /// Goes to disk with the next [`Vault::save`].
+    pub fn set_proxy(&mut self, p: &str) { self.proxy = p.into() }
 
     fn file(&self) -> Option<File> {
         serde_json::from_slice(&fs::read(&self.path).ok()?).ok()
@@ -154,12 +164,13 @@ impl Vault {
         if nonce.len() != 24 { return Err(bad()) }
         let plain = XChaCha20Poly1305::new(key.as_slice().into()).decrypt(XNonce::from_slice(&nonce), Payload { msg: &un(&f.data)?, aad: AAD });
         let plain = Zeroizing::new(plain.map_err(|_| if f.salt.is_some() { Error::WrongPassword } else { bad() })?);
-        let list: Vec<Account> = serde_json::from_slice(&plain).map_err(|_| bad())?;
+        let (list, proxy) = match serde_json::from_slice::<Vec<Account>>(&plain) { Ok(l) => (l, String::new()), Err(_) => { let i: Inside = serde_json::from_slice(&plain).map_err(|_| bad())?; (i.accounts, i.proxy) } };
         self.key = Some(key);
         self.sealed = f.sealed;
         self.salt = f.salt;
         self.finger = f.finger;
-        self.written = Some(list.clone());
+        self.written = Some((list.clone(), proxy.clone()));
+        self.proxy = proxy;
         Ok(Opened::Accounts(list))
     }
 
@@ -224,14 +235,14 @@ impl Vault {
 
     /// Writes only when the accounts changed.
     pub fn save(&mut self, accounts: &[Account]) -> Result<(), Error> {
-        if self.written.as_deref() == Some(accounts) || (self.written.is_none() && accounts.is_empty() && !self.path.exists()) { return Ok(()) }
+        if self.written.as_ref().is_some_and(|w| w.0 == accounts && w.1 == self.proxy) || (self.written.is_none() && accounts.is_empty() && self.proxy.is_empty() && !self.path.exists()) { return Ok(()) }
         let Some(key) = &self.key else { return Ok(()) };
         let nonce = random::<24>();
-        let plain = Zeroizing::new(serde_json::to_vec(accounts).map_err(|e| Error::Other(e.to_string()))?);
+        let plain = Zeroizing::new(if self.proxy.is_empty() { serde_json::to_vec(accounts) } else { serde_json::to_vec(&Inside { accounts: accounts.to_vec(), proxy: self.proxy.clone() }) }.map_err(|e| Error::Other(e.to_string()))?);
         let data = XChaCha20Poly1305::new(key.as_slice().into()).encrypt(XNonce::from_slice(&nonce), Payload { msg: &plain, aad: AAD }).map_err(|_| Error::Other("Couldn't encrypt".into()))?;
         let f = File { v: 1, sealed: self.sealed.clone(), salt: self.salt.clone(), finger: self.finger.clone(), nonce: B64.encode(nonce), data: B64.encode(data) };
         crate::settings::write_private(&self.path, &serde_json::to_vec(&f).map_err(|e| Error::Other(e.to_string()))?).map_err(|e| Error::Other(e.to_string()))?;
-        self.written = Some(accounts.to_vec());
+        self.written = Some((accounts.to_vec(), self.proxy.clone()));
         Ok(())
     }
 
@@ -239,6 +250,7 @@ impl Vault {
     pub fn erase(&mut self, store: &dyn KeyStore) {
         if let Some(s) = self.file().and_then(|f| f.sealed).and_then(|s| B64.decode(s).ok()) { store.forget(&s) }
         let _ = fs::remove_file(&self.path);
+        self.proxy.clear();
         let _ = self.fresh(store, None);
     }
 }

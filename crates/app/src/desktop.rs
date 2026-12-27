@@ -100,6 +100,17 @@ pub fn finger(_: &[u8], _: bool, _: impl FnOnce(&mut crate::app::App, Result<zer
 pub fn stay_key(_: &[u8]) {}
 pub fn hide_recents(_: bool) {}
 pub fn share_stopped() {}
+/// Only phones put an app to sleep.
+pub fn hold(_: bool) {}
+
+/// Opens a folder in the system's file manager.
+pub fn show_files(dir: &std::path::Path, _: &str) {
+    let _ = std::fs::create_dir_all(dir);
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
+    #[cfg(not(windows))]
+    let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+}
 
 /// Android needs consent before capturing; desktops go straight ahead.
 pub fn before_share(then: impl FnOnce(&mut crate::app::App, bool) + 'static) {

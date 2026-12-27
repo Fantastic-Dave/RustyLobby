@@ -305,10 +305,10 @@ impl Irc {
 
     fn list(&mut self, ask: Option<u64>, word: &str) -> Out {
         let word = word.trim();
-        self.wait(ask, What::List, "");
         // Servers that can filter spare us thousands of lines.
         let e = self.support.get("ELIST").cloned().unwrap_or_default().to_uppercase();
         let q = if !word.is_empty() && (word.contains('*') || word.starts_with(['>', '<', '#'])) { word.to_string() } else if !word.is_empty() && e.contains('M') { format!("*{word}*") } else if word.is_empty() && e.contains('U') { ">4".into() } else { String::new() };
+        self.wait(ask, What::List, if q == ">4" { "busy" } else { "" });
         self.send(format!("LIST {q}").trim_end().to_string());
         None
     }

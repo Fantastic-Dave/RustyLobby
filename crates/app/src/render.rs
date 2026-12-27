@@ -100,7 +100,7 @@ impl App {
         }).collect();
         let servers = list.into_iter().map(|(acc, net, on, id, name, icon, unread, mentions)| {
             let (icon, has) = self.pic(icon.as_deref(), 128);
-            ServerItem { key: key(acc, &id).into(), initials: initials(&name).into(), name: name.into(), icon, has_icon: has, net: if net == Net::Fluxer { "F" } else { "S" }.into(), unread, mentions: mentions as i32, selected: self.server.as_ref() == Some(&(acc, id)), offline: !on }
+            ServerItem { key: key(acc, &id).into(), initials: initials(&name).into(), name: name.into(), icon, has_icon: has, net: net.badge().0.into(), net_colour: rgb(net.badge().1), net_name: net.label().into(), unread, mentions: mentions as i32, selected: self.server.as_ref() == Some(&(acc, id)), offline: !on }
         }).collect();
         sync(&self.models.servers, servers);
 
@@ -115,6 +115,8 @@ impl App {
         };
         sync(&self.models.channels, rows);
 
+        let trouble = self.troubled().map(|a| format!("{}: {}", self.label(a), a.note)).unwrap_or_default();
+        self.ui.set_trouble(trouble.into());
         let who = self.server.as_ref().map(|s| s.0).or(self.channel.as_ref().map(|c| c.0)).and_then(|i| self.acc(i)).or(self.accs.first());
         if let Some(a) = who {
             // Never green while there's no connection.
@@ -198,7 +200,7 @@ impl App {
                 let item = ChannelItem { note: note.into(), initials: initials(&r.name).into(), presence: u.map_or(-1, |u| presence(u.presence)), live: !a.state.voice_in(&c.id).is_empty(), ..r };
                 let last = c.last_message.as_deref().unwrap_or(&c.id);
                 // Snowflakes and ULIDs both hold their time, which puts two networks in one order.
-                let t = match a.cfg.net { Net::Stoat => rl_core::stoat::ulid_ms(last), Net::Fluxer => last.parse::<u64>().map_or(0, |n| (n >> 22) as i64 + 1_420_070_400_000) };
+                let t = match a.cfg.net { Net::Stoat => rl_core::stoat::ulid_ms(last), Net::Fluxer => last.parse::<u64>().map_or(0, |n| (n >> 22) as i64 + 1_420_070_400_000), Net::Plugin(_) => last.get(..13).and_then(|t| t.parse().ok()).unwrap_or(0) };
                 all.push((t, item, u.and_then(|u| u.avatar.clone()).or(c.icon.clone())));
             }
         }
@@ -223,7 +225,8 @@ impl App {
         let server = c.server.clone();
         let blocked: std::collections::HashSet<rl_core::Id> = a.state.users.values().filter(|u| u.relation == Relation::Blocked).map(|u| u.id.clone()).collect();
         let hash = !c.kind.is_private();
-        let kind = if c.kind.has_voice() { match c.kind { ChannelKind::Voice => 1, ChannelKind::Stage => 6, _ => 20 } } else { 0 };
+        let builtin = !matches!(a.cfg.net, Net::Plugin(_));
+        let kind = if c.kind.has_voice() && builtin { match c.kind { ChannelKind::Voice => 1, ChannelKind::Stage => 6, _ => 20 } } else { 0 };
         let mut msgs: Vec<(Message, i32)> = match &self.list {
             Some((_, l)) => l.iter().map(|m| (m.clone(), 0)).collect(),
             None => a.state.messages.get(&ch).map(|m| m.values().filter(|m| !blocked.contains(&m.author)).map(|m| (m.clone(), 0)).collect()).unwrap_or_default(),
@@ -305,7 +308,7 @@ impl App {
         for u in urls { self.pics.ready(u).hash(&mut h) }
         let big: Vec<String> = markup::only_emoji(&m.content);
         // Emoji pictures arrive later too.
-        let base = self.acc(acc).map(|a| match &a.client { Some(rl_core::Client::Fluxer(f)) => (format!("{}/emojis/", f.inst.media), ".webp?size=96"), Some(rl_core::Client::Stoat(s)) => (format!("{}/emojis/", s.inst.files), ""), None => (String::new(), "") }).unwrap_or_default();
+        let base = self.acc(acc).map(|a| match &a.client { Some(rl_core::Client::Fluxer(f)) => (format!("{}/emojis/", f.inst.media), ".webp?size=96"), Some(rl_core::Client::Stoat(s)) => (format!("{}/emojis/", s.inst.files), ""), _ => (String::new(), "") }).unwrap_or_default();
         for e in &big { self.pics.ready(&format!("{}{e}{}", base.0, base.1)).hash(&mut h) }
         let hash = h.finish();
         if let Some((old, item)) = self.cache.get(&m.id) { if *old == hash { return item.clone() } }
@@ -313,7 +316,13 @@ impl App {
         let st = &self.acc(acc).expect("checked above").state;
         let look = Look { state: st, server, accent: if theme::contrast(pal.accent, pal.chat) >= 4.0 { pal.accent } else { pal.link } };
         let text = m.system.as_deref().unwrap_or(&m.content);
-        let mut blocks: Vec<BlockItem> = if big.is_empty() || base.0.is_empty() {
+        let mut blocks: Vec<BlockItem> = if m.system.is_none() && m.content.contains('\n') && !m.spans.is_empty() && m.spans.iter().all(|s| s.mono && s.colour.is_none()) {
+            vec![BlockItem { kind: 2, rich: StyledText::default(), code: m.content.chars().filter(|c| !rl_core::safety::sneaky(*c)).collect::<String>().into() }]
+        } else if !m.spans.is_empty() && m.system.is_none() {
+            vec![BlockItem { kind: 0, rich: md(&crate::plugins::spans(&m.spans, pal.chat, pal.dark)), code: "".into() }]
+        } else if m.system.is_some() && matches!(self.acc(acc).map(|a| a.cfg.net), Some(Net::Plugin(_))) {
+            vec![BlockItem { kind: 0, rich: StyledText::from_plain_text(text), code: "".into() }]
+        } else if big.is_empty() || base.0.is_empty() {
             markup::blocks(text, &look, open).into_iter().map(|b| match b.kind {
                 Kind::Code => BlockItem { kind: 2, code: b.text.into(), rich: StyledText::default() },
                 k => BlockItem { kind: match k { Kind::Quote => 1, Kind::Heading(n) => 2 + n as i32, _ => 0 }, rich: md(&b.text), code: "".into() },
@@ -400,6 +409,11 @@ impl App {
             match c.server.as_ref().and_then(|s| st.servers.get(s)) {
                 Some(s) => {
                     let mut groups: Vec<(i64, String, Vec<_>)> = vec![];
+                    // Networks where each channel has people of its own.
+                    for x in st.seats.get(&ch).into_iter().flat_map(|l| l.values()) {
+                        let Some(p) = person(&x.user) else { continue };
+                        match groups.iter_mut().find(|g| g.0 == x.rank && g.1 == x.group) { Some(g) => g.2.push(p), None => groups.push((x.rank, x.group.clone(), vec![p])) }
+                    }
                     for m in s.members.values() {
                         let Some(p) = person(&m.user) else { continue };
                         let top = m.roles.iter().filter_map(|r| s.roles.get(r)).filter(|r| r.hoist).max_by_key(|r| r.order);
@@ -486,6 +500,8 @@ impl App {
         ui.set_set_gain(s.auto_gain);
         ui.set_set_audio(s.share_audio);
         ui.set_set_quality(format!("{}p, {} fps", s.share_height, s.share_fps).into());
+        ui.set_set_connection(self.conn_label().into());
+        ui.set_set_plugins(match self.store.data.plugins.iter().filter(|p| p.on).count() { 0 => "None on".into(), n => format!("{n} on").into() });
         ui.set_set_mic(or(&s.mic));
         ui.set_set_speaker(or(&s.speaker));
     }

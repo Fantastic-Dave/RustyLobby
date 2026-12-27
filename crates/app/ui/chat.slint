@@ -82,7 +82,7 @@ component Bubble inherits Rectangle {
                         padding-left: b.kind == 1 ? 12px : b.kind == 2 ? 10px : 0px;
                         padding-top: b.kind == 2 ? 8px : 0px; padding-bottom: self.padding-top; padding-right: b.kind == 2 ? 10px : 0px;
                         // Without the minimum, one long link makes the whole message wider than the screen.
-                        if b.kind == 2: Text { min-width: 0px; text: b.code; color: Theme.text; font-family: "monospace"; font-size: Theme.body * 0.9; wrap: char-wrap; }
+                        if b.kind == 2: Text { min-width: 0px; text: b.code; color: Theme.text; font-family: Theme.mono; font-size: Theme.body * 0.9; wrap: char-wrap; }
                         if b.kind != 2: StyledText {
                             min-width: 0px;
                             text: b.rich;

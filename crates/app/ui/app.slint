@@ -1,15 +1,16 @@
-import { ScrollView, AboutSlint } from "std-widgets.slint";
-import { Theme, Icon, IconButton, Btn, Avatar, Badge, Field, Toggle, PersonItem, PersonRow, Header, Section, Particles } from "common.slint";
+import { ScrollView, ListView, AboutSlint } from "std-widgets.slint";
+import { Theme, Icon, IconButton, Btn, Avatar, Badge, Field, Toggle, PersonItem, PersonRow, Header, Section, Particles, FormField, FieldRow } from "common.slint";
 import { MessageList, Composer, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip } from "chat.slint";
-export { Theme, PersonItem, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip }
+export { Theme, PersonItem, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip, FormField }
 
-export struct ServerItem { key: string, name: string, initials: string, icon: image, has-icon: bool, net: string, unread: bool, mentions: int, selected: bool, offline: bool }
+export struct ServerItem { key: string, name: string, initials: string, icon: image, has-icon: bool, net: string, net-name: string, net-colour: color, unread: bool, mentions: int, selected: bool, offline: bool }
 // kind: 0 text, 1 voice, 2 announcement, 3 forum, 4 thread, 5 link, 6 stage, 10 category, 20 private, 30 someone in voice
 export struct ChannelItem { id: string, name: string, kind: int, unread: bool, mentions: int, selected: bool, note: string, avatar: image, has-avatar: bool, initials: string, presence: int, speaking: bool, muted: bool, deaf: bool, live: bool, closed: bool }
 /// One noise filter in the comparison.
 export struct FilterRow { id: string, name: string, note: string, chosen: bool, playing: bool }
 export struct MenuItem { id: string, label: string, danger: bool }
-export struct FormField { label: string, value: string, secret: bool, hint: string }
+export struct PluginItem { id: string, name: string, about: string, note: string, on: bool }
+export struct PluginButton { id: string, label: string, danger: bool }
 export struct TileItem { id: string, name: string, avatar: image, has-avatar: bool, initials: string, speaking: bool, muted: bool, deaf: bool, live: bool, hand: bool, camera: bool, pic: image, has-pic: bool, feed: string, watching: bool }
 export struct ThemeItem { id: string, name: string, a: color, b: color, c: color, text: color, selected: bool }
 export struct AccountItem { id: string, name: string, net: string, note: string }
@@ -18,9 +19,10 @@ export struct EmojiItem { insert: string, text: string, pic: image, has-pic: boo
 
 component NetTag inherits Rectangle {
     in property <string> net;
+    in property <color> colour;
     visible: net != "";
     width: 17px; height: 17px; border-radius: 6px;
-    background: net == "F" ? #3f6fd8 : #b7410e;
+    background: root.colour;
     border-width: 2px; border-color: Theme.rail;
     Text { text: root.net; color: white; font-size: 9px; font-weight: 800; }
 }
@@ -31,11 +33,11 @@ component ServerButton inherits Rectangle {
     callback menu;
     width: 68px; height: 56px;
     accessible-role: button;
-    accessible-label: s.name + (s.net == "F" ? ", Fluxer" : ", Stoat");
+    accessible-label: s.name + ", " + s.net-name;
     accessible-action-default => { root.clicked(); }
     Rectangle { x: 0; width: s.selected || s.unread ? 4px : 0px; height: s.selected ? 34px : 9px; border-radius: 2px; background: Theme.text; }
     Avatar { size: 46px; radius: s.selected ? 14px : 23px; source: s.icon; loaded: s.has-icon; initials: s.initials; opacity: s.offline ? 0.45 : 1; animate radius { duration: 120ms; } }
-    NetTag { x: 43px; y: 1px; net: s.net; }
+    NetTag { x: 43px; y: 1px; net: s.net; colour: s.net-colour; }
     Badge { x: 58px - self.width; y: 36px; count: s.mentions; }
     t := TouchArea {
         mouse-cursor: pointer; clicked => { root.clicked(); }
@@ -183,6 +185,7 @@ export component App inherits Window {
     in property <string> status;
     in property <string> toast;
     in property <string> me-name;
+    in property <string> trouble;
     in property <image> me-avatar;
     in property <bool> me-has-avatar;
     in property <string> me-initials;
@@ -255,6 +258,29 @@ export component App inherits Window {
     in property <bool> set-finger;
     in property <int> can-finger;
     in property <string> set-lock-after;
+    in property <string> set-connection;
+    in property <string> set-plugins;
+
+    // Signing in to a network from a plugin
+    in property <[string]> add-nets;
+    in property <string> add-about;
+    in-out property <[FormField]> add-fields;
+    in property <bool> add-more;
+
+    in property <[PluginItem]> plugins;
+    in property <string> plugin-name;
+    in property <string> plugin-about;
+    in property <string> plugin-can;
+    in property <bool> plugin-on;
+    in-out property <[FormField]> plugin-fields;
+    in property <[PluginButton]> plugin-buttons;
+
+    in-out property <[FormField]> conn-fields;
+    in property <string> conn-result;
+
+    in-out property <bool> reader-open;
+    in property <string> reader-title;
+    in property <[string]> reader-lines;
 
     in property <string> api-title;
     in property <string> api-method;
@@ -286,6 +312,7 @@ export component App inherits Window {
     changed locked => { keys.focus(); }
     changed form-open => { keys.focus(); }
     changed picker-open => { keys.focus(); }
+    changed reader-open => { keys.focus(); }
     changed compare-open => { keys.focus(); if !root.compare-open { root.act("compare-close", "", ""); } }
     keys := FocusScope {
         key-pressed(e) => {
@@ -336,6 +363,11 @@ export component App inherits Window {
                                 for c in root.channels: ChannelRow { c: c; clicked => { root.act("channel", c.id, ""); } menu => { root.act("channel-menu", c.id, ""); } }
                                 if root.channels.length == 0: Text { text: "Nothing here yet"; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; height: 60px; vertical-alignment: center; }
                             }
+                        }
+                        if root.trouble != "": Rectangle {
+                            height: tr.preferred-height + 18px; background: Theme.card;
+                            TouchArea { mouse-cursor: pointer; clicked => { root.act("trouble", "", ""); } }
+                            tr := Text { x: 14px; y: 9px; width: parent.width - 28px; text: root.trouble; color: Theme.warn; font-size: Theme.small; wrap: word-wrap; }
                         }
                         if root.in-call: Rectangle {
                             height: 92px; background: Theme.card;
@@ -503,12 +535,22 @@ export component App inherits Window {
                         width: min(root.width - 40px, 380px); alignment: start; spacing: 14px; padding-bottom: 30px;
                         HorizontalLayout { alignment: center; Image { source: @image-url("icons/app.svg"); width: 72px; height: 72px; } }
                         Text { text: "Rusty Lobby"; color: Theme.text; font-size: 26px; font-weight: 800; horizontal-alignment: center; }
-                        Text { text: root.accounts.length == 0 ? "Fluxer and Stoat in one place. Sign in to either, or both." : "Add another account."; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
-                        HorizontalLayout { spacing: 8px;
-                            Btn { text: "Fluxer"; primary: root.add-net == 0; horizontal-stretch: 1; clicked => { root.add-net = 0; root.act("add-reset", "", ""); } }
-                            Btn { text: "Stoat"; primary: root.add-net == 1; horizontal-stretch: 1; clicked => { root.add-net = 1; root.act("add-reset", "", ""); } }
+                        Text { text: root.accounts.length == 0 ? "All your chats in one place. Sign in to one network or several." : "Add another account."; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
+                        nets := Rectangle {
+                            property <int> per: min(3, max(2, root.add-nets.length));
+                            property <length> cw: (self.width - (per - 1) * 8px) / per;
+                            height: ceil(root.add-nets.length / per) * 48px - 8px;
+                            for n[i] in root.add-nets: Btn { x: mod(i, nets.per) * (nets.cw + 8px); y: floor(i / nets.per) * 48px; width: nets.cw; height: 40px; text: n; primary: root.add-net == i; clicked => { root.act("add-net", i, ""); } }
                         }
-                        if root.add-step == 0: VerticalLayout {
+                        if root.add-net > 1: VerticalLayout {
+                            spacing: 12px;
+                            if root.add-about != "": Text { text: root.add-about; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
+                            for f in root.add-fields: FieldRow { f: f; value <=> f.value; pick => { root.act("field-pick", "add", f.id); } accepted => { root.act("plugin-login", "", ""); } }
+                            if root.add-more: Btn { text: "More options"; clicked => { root.act("add-more", "", ""); } }
+                            Btn { text: "Connect"; primary: true; clicked => { root.act("plugin-login", "", ""); } }
+                        }
+                        if root.add-net == 0 && root.accounts.length == 0 && root.add-step == 0: Btn { text: "More networks and plugins"; clicked => { root.act("plugins", "", ""); } }
+                        if root.add-net < 2 && root.add-step == 0: VerticalLayout {
                             spacing: 12px;
                             if root.add-net == 0: VerticalLayout { spacing: 6px;
                                 Btn { text: "Sign in with your browser"; primary: true; enabled: !root.busy; clicked => { root.act("handoff", host.value, ""); } }
@@ -547,6 +589,53 @@ export component App inherits Window {
 
             if root.page == "lock": LockView { width: 100%; height: 100%; password: root.lock-password; finger: root.lock-finger; note: root.lock-note; act(v, a) => { root.act(v, a, ""); } }
 
+            if root.page == "plugins": VerticalLayout {
+                Header { title: "Plugins"; back => { root.act("back-settings", "", ""); } }
+                ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; HorizontalLayout { alignment: center; VerticalLayout {
+                    width: min(root.wide ? root.width - 350px : root.width - 32px, 620px); alignment: start; spacing: 10px; padding-bottom: 40px;
+                    Text { text: "Plugins add networks and features. Each one runs closed off from the rest of the app and can only do what you allow."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
+                    for p in root.plugins: Rectangle { border-radius: 10px; background: pt.has-hover ? Theme.hover : Theme.card;
+                        pt := TouchArea { mouse-cursor: pointer; clicked => { root.act("plugin-open", p.id, ""); } }
+                        HorizontalLayout { padding: 12px; padding-left: 14px; spacing: 10px;
+                            VerticalLayout { horizontal-stretch: 1; spacing: 3px;
+                                Text { text: p.name; color: Theme.text; font-size: Theme.body; font-weight: 600; min-width: 0px; overflow: elide; }
+                                Text { text: p.about; color: Theme.muted; font-size: Theme.small; min-width: 0px; wrap: word-wrap; }
+                                Text { text: p.note; color: Theme.muted; font-size: Theme.small; min-width: 0px; overflow: elide; }
+                            }
+                            VerticalLayout { alignment: center; Btn { text: p.on ? "Turn off" : "Turn on"; primary: !p.on; clicked => { root.act("plugin-toggle", p.id, ""); } } }
+                        }
+                    }
+                    Btn { text: "Add a plugin from a file"; clicked => { root.act("plugin-add", "", ""); } }
+                    Text { text: "Only add plugins from people you trust. If a stranger sends you one, it's probably a trick to read your messages."; color: Theme.warn; font-size: Theme.small; wrap: word-wrap; }
+                } } }
+            }
+
+            if root.page == "plugin": VerticalLayout {
+                Header { title: root.plugin-name; back => { root.act("plugins", "", ""); } }
+                ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; HorizontalLayout { alignment: center; VerticalLayout {
+                    width: min(root.wide ? root.width - 350px : root.width - 32px, 620px); alignment: start; spacing: 12px; padding-bottom: 40px;
+                    Text { text: root.plugin-about; color: Theme.text; font-size: Theme.body; wrap: word-wrap; }
+                    if !root.plugin-on: Text { text: "This plugin is off."; color: Theme.muted; font-size: Theme.body; }
+                    for f in root.plugin-fields: FieldRow { f: f; value <=> f.value; edited(v) => { root.act("plugin-set", f.id, v); } pick => { root.act("field-pick", "plugin", f.id); } }
+                    for b in root.plugin-buttons: Btn { text: b.label; danger: b.danger; clicked => { root.act("plugin-button", b.id, ""); } }
+                    Section { text: "What it can do"; }
+                    Text { text: root.plugin-can; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+                } } }
+            }
+
+            if root.page == "connection": VerticalLayout {
+                Header { title: "Proxy, Tor and VPN"; back => { root.act("back-settings", "", ""); } }
+                ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; HorizontalLayout { alignment: center; VerticalLayout {
+                    width: min(root.wide ? root.width - 350px : root.width - 32px, 620px); alignment: start; spacing: 14px; padding-bottom: 40px;
+                    Text { text: "This covers every network, pictures and plugins. If the proxy or VPN isn't there, nothing is sent at all."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
+                    for f in root.conn-fields: FieldRow { f: f; value <=> f.value; pick => { root.act("field-pick", "conn", f.id); } }
+                    Btn { text: "Save and reconnect"; primary: true; clicked => { root.act("conn-save", "", ""); } }
+                    Btn { text: "Check which address servers see"; clicked => { root.act("conn-test", "", ""); } }
+                    if root.conn-result != "": Text { text: root.conn-result; color: Theme.text; font-size: Theme.body; wrap: word-wrap; }
+                    Text { text: "The check asks the Tor Project's website. Links you open go to your browser, which has settings of its own."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+                } } }
+            }
+
             if root.page == "settings": VerticalLayout {
                 Header { title: "Settings"; back => { root.act("back", "", ""); } }
                 ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; HorizontalLayout { alignment: center; sv := VerticalLayout {
@@ -558,6 +647,8 @@ export component App inherits Window {
                         Btn { text: "Sign out"; clicked => { root.act("sign-out", a.id, ""); } }
                     } }
                     Btn { text: "Add an account"; primary: true; clicked => { root.act("add-reset", "", ""); root.page = "add"; } }
+                    HorizontalLayout { spacing: 8px; Text { text: "Plugins"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-plugins; clicked => { root.act("plugins", "", ""); } } }
+                    HorizontalLayout { spacing: 8px; Text { text: "Proxy, Tor and VPN"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-connection; max-width: 230px; clicked => { root.act("connection", "", ""); } } }
 
                     Rectangle { height: 8px; }
                     Section { text: "Security"; }
@@ -640,9 +731,9 @@ export component App inherits Window {
                     padding: 16px; padding-top: 4px; spacing: 10px; alignment: start;
                     Section { text: root.api-title; }
                     Text { text: root.api-method + " " + root.api-path; color: Theme.muted; font-size: Theme.small; wrap: char-wrap; }
-                    for f[i] in root.api-fields: Field { label: f.label; hint: f.hint; value: f.value; secret: f.secret; edited(t) => { root.api-fields[i].value = t; } }
+                    for f in root.api-fields: Field { label: f.label; hint: f.hint; value <=> f.value; secret: f.secret; }
                     HorizontalLayout { spacing: 8px; Btn { text: "Back to the list"; horizontal-stretch: 1; clicked => { root.act("api-close", "", ""); } } Btn { text: root.busy ? "Sending…" : "Send"; primary: root.api-method != "DELETE"; danger: root.api-method == "DELETE"; enabled: !root.busy; horizontal-stretch: 1; clicked => { root.act("api-send", "", ""); } } }
-                    if root.api-result != "": Rectangle { border-radius: 8px; background: Theme.card; VerticalLayout { padding: 12px; spacing: 8px; TextInput { text: root.api-result; read-only: true; single-line: false; wrap: char-wrap; color: Theme.text; font-family: "monospace"; font-size: Theme.small; } } }
+                    if root.api-result != "": Rectangle { border-radius: 8px; background: Theme.card; VerticalLayout { padding: 12px; spacing: 8px; TextInput { text: root.api-result; read-only: true; single-line: false; wrap: char-wrap; color: Theme.text; font-family: Theme.mono; font-size: Theme.small; } } }
                     if root.api-result != "": Btn { text: "Copy the answer"; clicked => { root.act("copy", root.api-result, ""); } }
                 } }
             }
@@ -686,26 +777,6 @@ export component App inherits Window {
         }
     }
 
-    if root.menu-open: Rectangle {
-        background: #00000099;
-        TouchArea { clicked => { root.menu-open = false; } }
-        Rectangle {
-            y: root.wide ? (root.height - self.height) / 2 : root.height - self.height - root.bottom-gap;
-            width: root.wide ? 360px : root.width; height: min(root.height * 0.75, ml.preferred-height + 24px); background: Theme.side; border-radius: 14px; clip: true;
-            TouchArea { }
-            Flickable { y: 12px; height: parent.height - 24px; content-height: ml.preferred-height;
-                ml := VerticalLayout { width: parent.width; padding-left: 10px; padding-right: 10px;
-                    if root.menu-title != "": Text { text: root.menu-title; color: Theme.muted; font-size: Theme.small; font-weight: 600; height: 30px; vertical-alignment: center; overflow: elide; }
-                    for m in root.menu-items: Rectangle { height: 46px; border-radius: 8px; background: mt.has-hover ? Theme.hover : transparent;
-                        accessible-role: button; accessible-label: m.label; accessible-action-default => { mt.clicked(); }
-                        Text { x: 12px; width: parent.width - 24px; text: m.label; color: m.danger ? Theme.danger : Theme.text; font-size: Theme.body; overflow: elide; }
-                        mt := TouchArea { mouse-cursor: pointer; clicked => { root.menu-open = false; root.act("menu", m.id, ""); } }
-                    }
-                }
-            }
-        }
-    }
-
     if root.compare-open: Rectangle {
         background: #00000099;
         TouchArea { }
@@ -738,6 +809,23 @@ export component App inherits Window {
         }
     }
 
+    if root.reader-open: Rectangle {
+        background: Theme.chat;
+        TouchArea { }
+        VerticalLayout {
+            padding-top: root.top-gap; padding-bottom: root.bottom-gap;
+            HorizontalLayout { padding-right: 10px; spacing: 8px;
+                Header { horizontal-stretch: 1; title: root.reader-title; back => { root.reader-open = false; } }
+                VerticalLayout { alignment: center; Btn { text: "Copy all"; clicked => { root.act("reader-copy", "", ""); } } }
+            }
+            ListView { vertical-stretch: 1;
+                for l in root.reader-lines: Rectangle { height: max(8px, rt.preferred-height + 5px);
+                    rt := Text { x: 16px; width: parent.width - 32px; text: l; color: Theme.text; font-size: Theme.body; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+
     if root.locked: Rectangle {
         background: Theme.chat;
         TouchArea { }
@@ -749,12 +837,35 @@ export component App inherits Window {
         TouchArea { }
         Rectangle {
             y: max(root.top-gap + 12px, (root.height - root.bottom-gap - self.height) / 2);
-            width: min(root.width - 24px, 420px); height: fl.preferred-height; background: Theme.side; border-radius: 14px;
-            fl := VerticalLayout { padding: 18px; spacing: 12px;
+            width: min(root.width - 24px, 420px); height: min(root.height - root.top-gap - root.bottom-gap - 24px, fl.preferred-height + 72px); background: Theme.side; border-radius: 14px; clip: true;
+            VerticalLayout {
+            Flickable { vertical-stretch: 1; min-height: 60px; content-height: fl.preferred-height;
+            fl := VerticalLayout { width: parent.width; padding: 18px; padding-bottom: 6px; spacing: 12px;
                 Text { text: root.form-title; color: Theme.text; font-size: 18px * Theme.scale; font-weight: 700; wrap: word-wrap; }
                 if root.form-note != "": Text { text: root.form-note; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
-                for f[i] in root.form-fields: Field { label: f.label; hint: f.hint; value: f.value; secret: f.secret; edited(t) => { root.form-fields[i].value = t; } accepted => { root.act("form", "", ""); } }
-                HorizontalLayout { spacing: 8px; Btn { text: "Cancel"; horizontal-stretch: 1; clicked => { root.form-open = false; } } if root.form-button != "": Btn { text: root.form-button; primary: !root.form-danger; danger: root.form-danger; horizontal-stretch: 1; clicked => { root.act("form", "", ""); } } }
+                for f in root.form-fields: FieldRow { f: f; value <=> f.value; pick => { root.act("field-pick", "form", f.id); } accepted => { root.act("form", "", ""); } }
+            } }
+                HorizontalLayout { padding: 14px; padding-left: 18px; padding-right: 18px; height: 72px; spacing: 8px; Btn { text: "Cancel"; horizontal-stretch: 1; clicked => { root.form-open = false; } } if root.form-button != "": Btn { text: root.form-button; primary: !root.form-danger; danger: root.form-danger; horizontal-stretch: 1; clicked => { root.act("form", "", ""); } } }
+            }
+        }
+    }
+
+    if root.menu-open: Rectangle {
+        background: #00000099;
+        TouchArea { clicked => { root.menu-open = false; } }
+        Rectangle {
+            y: root.wide ? (root.height - self.height) / 2 : root.height - self.height - root.bottom-gap;
+            width: root.wide ? 360px : root.width; height: min(root.height * 0.75, ml.preferred-height + 24px); background: Theme.side; border-radius: 14px; clip: true;
+            TouchArea { }
+            Flickable { y: 12px; height: parent.height - 24px; content-height: ml.preferred-height;
+                ml := VerticalLayout { width: parent.width; padding-left: 10px; padding-right: 10px;
+                    if root.menu-title != "": Text { text: root.menu-title; color: Theme.muted; font-size: Theme.small; font-weight: 600; height: 30px; vertical-alignment: center; overflow: elide; }
+                    for m in root.menu-items: Rectangle { height: 46px; border-radius: 8px; background: mt.has-hover ? Theme.hover : transparent;
+                        accessible-role: button; accessible-label: m.label; accessible-action-default => { mt.clicked(); }
+                        Text { x: 12px; width: parent.width - 24px; text: m.label; color: m.danger ? Theme.danger : Theme.text; font-size: Theme.body; overflow: elide; }
+                        mt := TouchArea { mouse-cursor: pointer; clicked => { root.menu-open = false; root.act("menu", m.id, ""); } }
+                    }
+                }
             }
         }
     }

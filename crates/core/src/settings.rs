@@ -56,6 +56,53 @@ impl Default for Noise {
     fn default() -> Self { if cfg!(target_os = "android") { Noise::Light } else { Noise::Strong } }
 }
 
+/// How the app reaches the internet. The proxy's password is in the vault, not here.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Connection {
+    /// A proxy kind from [`rl_net::Kind`], `none`, or empty for the system's own settings.
+    pub proxy: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// Addresses at home skip the proxy.
+    pub local_direct: bool,
+    pub calls_outside: bool,
+    /// The only network interface to use. Empty for any.
+    pub interface: String,
+}
+
+impl Default for Connection {
+    fn default() -> Self { Connection { proxy: String::new(), host: String::new(), port: 0, user: String::new(), local_direct: true, calls_outside: false, interface: String::new() } }
+}
+
+impl Connection {
+    pub fn route(&self, password: &str) -> rl_net::Route {
+        let mut r = if self.proxy.is_empty() { rl_net::Route::system() } else { rl_net::Route::default() };
+        if self.proxy != "none" && !self.proxy.is_empty() {
+            // A name this version doesn't know must not mean "no proxy".
+            let kind = rl_net::Kind::from_id(&self.proxy).unwrap_or(rl_net::Kind::Tor);
+            let host = if self.host.trim().is_empty() { "127.0.0.1" } else { self.host.trim() };
+            r.proxy = Some(rl_net::Proxy { kind, host: host.into(), port: if self.port == 0 { kind.port() } else { self.port }, user: self.user.clone(), pass: if self.user.is_empty() { String::new() } else { password.into() } });
+        }
+        (r.local_direct, r.calls_outside, r.interface) = (self.local_direct, self.calls_outside, self.interface.clone());
+        r
+    }
+}
+
+/// What the person decided about one plugin.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PluginChoice {
+    pub id: String,
+    pub on: bool,
+    /// The exact file that was agreed to. Another one has to ask again.
+    pub hash: String,
+    /// What it was allowed when they agreed.
+    pub granted: crate::plugin::api::Permissions,
+    pub settings: crate::plugin::api::Values,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -91,11 +138,13 @@ pub struct Settings {
     pub share_fps: u32,
     pub share_height: u32,
     pub share_audio: bool,
+    pub connection: Connection,
+    pub plugins: Vec<PluginChoice>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, font_scale: 1.0, noise: Noise::default(), noise_suppression: None, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), camera: String::new(), stay: true, lock_after: 60, share_fps: 30, share_height: 1080, share_audio: true }
+        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, font_scale: 1.0, noise: Noise::default(), noise_suppression: None, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), camera: String::new(), stay: true, lock_after: 60, share_fps: 30, share_height: 1080, share_audio: true, connection: Connection::default(), plugins: vec![] }
     }
 }
 
@@ -153,6 +202,15 @@ pub(crate) fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_unknown_proxy_is_never_no_proxy() {
+        let c = Connection { proxy: "from-the-future".into(), ..Default::default() };
+        assert!(c.route("").proxy.is_some());
+        let tor = Connection { proxy: "tor".into(), interface: "wg0".into(), ..Default::default() }.route("pw");
+        let p = tor.proxy.unwrap();
+        assert_eq!((p.kind, p.host.as_str(), p.port, p.pass.as_str(), tor.interface.as_str()), (rl_net::Kind::Tor, "127.0.0.1", 9050, "", "wg0"));
+        assert!(Connection { proxy: "none".into(), ..Default::default() }.route("").is_plain());
+    }
     #[test]
     fn round_trip_private_and_survives_damage() {
         let dir = std::env::temp_dir().join(format!("rl-{}", std::process::id()));

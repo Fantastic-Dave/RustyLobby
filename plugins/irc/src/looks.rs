@@ -20,7 +20,7 @@ pub fn read(s: &str) -> (String, Vec<Span>) {
     while i < c.len() {
         let x = c[i];
         i += 1;
-        if !matches!(x, '\x02' | '\x1d' | '\x1f' | '\x1e' | '\x11' | '\x16' | '\x0f' | '\x03' | '\x04') { if !x.is_control() || x == '\t' { now.text.push(x) } continue }
+        if !matches!(x, '\x02' | '\x1d' | '\x1f' | '\x1e' | '\x11' | '\x16' | '\x0f' | '\x03' | '\x04') { if !x.is_control() || x == '\t' || x == '\n' { now.text.push(x) } continue }
         push(&mut now, &mut out);
         match x {
             '\x02' => now.bold ^= true,

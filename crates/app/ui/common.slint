@@ -21,6 +21,7 @@ export global Theme {
     in property <float> scale: 1.0;
     /// The font for text that is nothing but an emoji.
     in property <string> emoji;
+    in property <string> mono;
     // Seasonal
     in property <bool> particles;
     in property <[string]> glyphs;
@@ -176,6 +177,30 @@ export component Toggle inherits Rectangle {
         }
     }
     TouchArea { mouse-cursor: pointer; clicked => { root.toggled(!root.on); } }
+}
+
+/// kind: 0 text, 1 on or off, 2 one of several, 3 text with suggestions
+export struct FormField { id: string, label: string, value: string, secret: bool, hint: string, kind: int, note: string }
+
+/// Whichever control a setting needs.
+export component FieldRow inherits VerticalLayout {
+    in property <FormField> f;
+    in-out property <string> value;
+    callback edited(string);
+    callback pick;
+    callback accepted;
+    spacing: 4px;
+    if f.kind == 1: Toggle { label: f.label; note: f.note; on: root.value != ""; toggled(b) => { root.value = b ? "1" : ""; root.edited(root.value); } }
+    if f.kind == 2: HorizontalLayout { spacing: 8px;
+        Text { text: f.label; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; wrap: word-wrap; }
+        Btn { text: root.value; max-width: 230px; clicked => { root.pick(); } }
+    }
+    if f.kind == 0: Field { label: f.label; hint: f.hint; secret: f.secret; value <=> root.value; edited(t) => { root.edited(t); } accepted => { root.accepted(); } }
+    if f.kind == 3: HorizontalLayout { spacing: 8px;
+        Field { horizontal-stretch: 1; label: f.label; hint: f.hint; value <=> root.value; edited(t) => { root.edited(t); } accepted => { root.accepted(); } }
+        VerticalLayout { alignment: end; Btn { text: "Choose"; height: 44px; clicked => { root.pick(); } } }
+    }
+    if f.note != "" && f.kind != 1: Text { text: f.note; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
 }
 
 export component PersonRow inherits Rectangle {

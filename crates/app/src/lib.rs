@@ -1,11 +1,13 @@
-//! Rusty Lobby: Fluxer and Stoat in one window.
+//! Rusty Lobby: Fluxer, Stoat and whatever plugins add, in one window.
 
 slint::include_modules!();
 
 pub mod app;
 mod calls;
 mod fonts;
+mod network;
 mod pics;
+mod plugins;
 mod render;
 #[cfg(any(target_os = "android", test))]
 mod watch;

@@ -32,20 +32,24 @@ pub fn start(dir: &Path, keys: &dyn KeyStore, key: Option<&[u8]>, show: fn(&str,
         _ => return Watch::Nothing,
     };
     log::info!("watching {} accounts", list.len());
-    let http = rl_core::rest::http_client();
-    *RUNNING.lock().unwrap() = list.into_iter().map(|a| rt().spawn(watch(http.clone(), a, show))).collect();
+    crate::network::route_for(&set.connection, v.proxy());
+    // Networks from plugins stay with the app itself, which is kept awake for them. Two connections
+    // would throw each other out.
+    let list: Vec<Account> = list.into_iter().filter(|a| !matches!(a.net, rl_core::Net::Plugin(_))).collect();
+    if list.is_empty() { return Watch::Nothing }
+    *RUNNING.lock().unwrap() = list.into_iter().map(|a| rt().spawn(watch(a, show))).collect();
     Watch::Running
 }
 
 pub fn stop() { RUNNING.lock().unwrap().drain(..).for_each(|t| t.abort()) }
 
-async fn watch(http: reqwest::Client, a: Account, show: fn(&str, &str)) {
+async fn watch(a: Account, show: fn(&str, &str)) {
     let (tx, mut rx) = unbounded_channel();
     let origin = Some(a.origin.as_str()).filter(|o| !o.is_empty());
     let mut wait = 5;
     // Dropping the client closes its connection.
     let _client = loop {
-        match Client::connect(a.net, http.clone(), origin, a.token.clone(), tx.clone()).await {
+        match Client::connect(a.net, origin, a.token.clone(), tx.clone()).await {
             Ok(c) => break c,
             Err(e) => log::warn!("{}: {e}", a.net.label()),
         }

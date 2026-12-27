@@ -53,6 +53,8 @@ impl Irc {
             "ERROR" => self.heard = looks::read(l.last()).0,
             "CAP" => self.cap(&l),
             "AUTHENTICATE" => self.authenticate(l.arg(0)),
+            // Our own request for missed messages, echoed back.
+            "PRIVMSG" if l.arg(0) == "*playback" => {}
             "PRIVMSG" | "NOTICE" => self.message(l, time, past),
             "TAGMSG" => if !past { self.tagmsg(l) },
             "JOIN" => if !past { self.join(l, time) },
@@ -463,7 +465,7 @@ impl Irc {
             376 | 422 => {
                 let first = !std::mem::replace(&mut self.greeted, true);
                 let text = if n == 422 { "This server has no message of the day".into() } else { self.motd.join("\n") };
-                match self.done(What::Motd, None) { Some(w) => self.reply(w.ask, Answer::Text { title: "Message of the day".into(), text }), None => self.status("", &text, time) }
+                match self.done(What::Motd, None) { Some(w) => self.reply(w.ask, Answer::Text { title: "Message of the day".into(), text }), None => { let mono = if n == 422 { text } else { format!("\x11{text}") }; self.status("", &mono, time) } }
                 if first { self.ready() }
             }
             221 => if !add(self, What::Modes, format!("Your modes: {second}")) { self.status("", &format!("Your modes: {second}"), time) } else if let Some(w) = self.done(What::Modes, None) { self.reply(w.ask, Answer::Toast { text: w.lines.join("\n") }) },
@@ -521,7 +523,10 @@ impl Irc {
             315 => if let Some(w) = self.done(What::Who, None) { let text = if w.lines.is_empty() { "Nobody".into() } else { w.lines.join("\n") }; self.reply(w.ask, Answer::Text { title: format!("Who {second}"), text }) },
             321 => {}
             322 => { let t = looks::read(l.last()).0; if let Some(w) = self.waiting(What::List, None) { if w.items.len() < 20_000 { w.items.push((l.arg(2).parse().unwrap_or(0), second, t)) } } }
-            323 => if let Some(w) = self.done(What::List, None) { self.show_list(w) },
+            323 => if let Some(w) = self.done(What::List, None) {
+                // Only the busy ones were asked for, and there are none.
+                if w.items.is_empty() && w.key == "busy" { self.wait(w.ask, What::List, ""); self.send("LIST".into()) } else { self.show_list(w) }
+            },
             324 => { let k = self.fold(&second); let t = l.from(2).join(" "); if let Some(w) = self.done(What::Modes, Some(&k)) { self.reply(w.ask, Answer::Text { title: format!("Modes of {second}"), text: explain(&t) }) } }
             341 => { host::tell(vec![Ev::Toast { text: format!("Invited {second} to {}", l.arg(2)) }]) }
             346 | 348 | 367 | 728 => { let who = l.arg(if n == 728 { 4 } else { 3 }).split('!').next().unwrap_or_default().to_string(); let mask = l.arg(if n == 728 { 3 } else { 2 }).to_string(); if let Some(w) = self.waiting(What::Bans, None) { w.items.push((0, mask, who)) } }

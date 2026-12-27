@@ -513,13 +513,13 @@ impl State {
                 if let Some(t) = self.typing.get_mut(&msg.channel) {
                     t.remove(&msg.author);
                 }
-                if let Some(c) = self.channels.get_mut(&msg.channel) {
-                    c.last_message = Some(msg.id.clone());
-                }
+                let before = self.channels.get_mut(&msg.channel).and_then(|c| c.last_message.replace(msg.id.clone()));
                 let read = self.reads.entry(msg.channel.clone()).or_default();
                 if msg.author == self.me {
                     *read = ReadState { last: Some(msg.id.clone()), mentions: 0 };
                 } else {
+                    // Nothing read here yet, so this one is new.
+                    if read.last.is_none() { read.last = Some(before.unwrap_or_else(|| "0".into())) }
                     let private = self.channels.get(&msg.channel).is_some_and(|c| c.kind.is_private());
                     if private || msg.mention_all || msg.mentions.contains(&self.me) {
                         read.mentions += 1;

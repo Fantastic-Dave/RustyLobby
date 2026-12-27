@@ -53,6 +53,14 @@ pub fn setup() -> String {
     first.and_then(|f| c.family_name(f).map(String::from)).unwrap_or_default()
 }
 
+/// The fixed-width font's name. Asking for "monospace" would look for a font called that.
+pub fn mono() -> String {
+    let c = &mut shared_collection();
+    let known = c.generic_families(GenericFamily::Monospace).next();
+    let set = known.or_else(|| ["Droid Sans Mono", "Roboto Mono", "Noto Sans Mono", "Cutive Mono", "Consolas", "DejaVu Sans Mono", "Menlo"].iter().find_map(|n| c.family_id(n)));
+    set.and_then(|f| c.family_name(f).map(String::from)).unwrap_or_default()
+}
+
 /// Emoji newer than this device's fonts, which would come out as empty boxes.
 fn missing(c: &mut Collection) -> HashSet<&'static str> {
     let (mut cache, mut have, mut any) = (SourceCache::default(), HashSet::new(), false);

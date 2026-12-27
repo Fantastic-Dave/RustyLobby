@@ -3,7 +3,7 @@ name = "rusty-lobby"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Fluxer and Stoat in one client"
+description = "Fluxer, Stoat and more in one client"
 
 [lib]
 name = "rusty_lobby"

@@ -15,6 +15,8 @@ impl App {
     }
 
     fn join_now(&mut self, acc: u32, ch: Id, mic: bool, direct: bool) {
+        // Before the server hears of it, or others would see us join and drop out.
+        if let Some(m) = rl_voice::blocked() { return self.toast(&m) }
         self.ui.set_compare_open(false);
         self.stop_check();
         self.end_call();

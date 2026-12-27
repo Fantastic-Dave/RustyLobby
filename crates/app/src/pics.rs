@@ -28,6 +28,9 @@ impl Pics {
         Pics { map: HashMap::new(), bytes: 0, clock: 0, slots: Arc::new(Semaphore::new(6)), http }
     }
 
+    /// For a new route. Pictures already here stay, and what was loading is asked for again.
+    pub fn set_client(&mut self, http: reqwest::Client) { self.http = http; self.map.retain(|_, p| matches!(p, Pic::Ready { .. })) }
+
     /// The picture if it's here. Otherwise starts fetching it, at most `max` pixels on its long side.
     pub fn get(&mut self, url: &str, max: u32) -> Option<Image> {
         self.clock += 1;

@@ -103,6 +103,55 @@ fn push(kind: Kind, text: &str, names: &dyn Names, reveal: bool, out: &mut Vec<B
     out.push(Block { kind, text: md });
 }
 
+/// Text whose looks came apart from it. Nothing in it is read as formatting, apart from links.
+/// `colour` changes one that couldn't be read on the theme.
+pub fn spans(l: &[crate::plugin::api::Span], colour: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    // Markdown would fold runs of spaces, which drawings made of letters live on.
+    let mut first = true;
+    for s in l {
+        let mut t = String::with_capacity(s.text.len());
+        for c in s.text.chars() { t.push(if c == ' ' && (first || t.ends_with([' ', '\u{a0}', '\n'])) { '\u{a0}' } else if c == '\t' { '\u{a0}' } else { c }); first = false }
+        if s.mono && s.colour.is_none() {
+            // Line by line with its spaces, so that drawings keep their shape.
+            for (i, l) in t.split('\n').enumerate() { if i > 0 { out.push_str("  \n") } if !l.trim_matches([' ', '\u{a0}']).is_empty() { code(l, &mut out) } }
+            continue;
+        }
+        // A mark next to a space isn't one, so spaces go outside.
+        let body = t.trim_matches([' ', '\u{a0}']);
+        if body.is_empty() { escape(&t, &mut out); continue }
+        let at = t.find(body).unwrap_or(0);
+        escape(&t[..at], &mut out);
+        let c = s.colour.as_deref().and_then(colour);
+        if let Some(c) = &c { out.push_str(&format!("<font color=\"{c}\">")) }
+        let marks: Vec<(&str, &str)> = [(s.bold, "**", "**"), (s.italic, "*", "*"), (s.strike, "~~", "~~"), (s.underline, "<u>", "</u>")].into_iter().filter(|m| m.0).map(|m| (m.1, m.2)).collect();
+        for m in &marks { out.push_str(m.0) }
+        if s.mono { code(body, &mut out) } else { plain_links(body, &mut out) }
+        for m in marks.iter().rev() { out.push_str(m.1) }
+        if c.is_some() { out.push_str("</font>") }
+        escape(&t[at + body.len()..], &mut out);
+        // Two marked stretches side by side would run into each other.
+        if !marks.is_empty() { out.push('\u{200b}') }
+    }
+    out
+}
+
+fn plain_links(t: &str, out: &mut String) {
+    let mut from = 0;
+    let mut i = 0;
+    while i < t.len() {
+        let r = &t[i..];
+        if r.starts_with("http") { if let Some((shown, url, used)) = link(r, t[..i].chars().next_back()) {
+            escape(&t[from..i], out);
+            link_md(shown, url, out);
+            i += used; from = i;
+            continue;
+        } }
+        i += r.chars().next().map_or(1, char::len_utf8);
+    }
+    escape(&t[from..], out);
+}
+
 const PAIRS: [(&str, &str, &str); 7] = [("***", "***", "***"), ("**", "**", "**"), ("__", "<u>", "</u>"), ("~~", "~~", "~~"), ("||", "", ""), ("*", "*", "*"), ("_", "*", "*")];
 
 fn inline(src: &str, names: &dyn Names, reveal: bool, out: &mut String, depth: u8) {
@@ -133,11 +182,7 @@ fn inline(src: &str, names: &dyn Names, reveal: bool, out: &mut String, depth: u
         }
         if let Some((text, url, used)) = link(r, plain.chars().last()) {
             flush(&mut plain, out);
-            out.push('[');
-            escape(text, out);
-            out.push_str("](<");
-            out.extend(url.chars().filter(|c| !matches!(c, '<' | '>' | '\\') && !c.is_whitespace() && !c.is_control()));
-            out.push_str(">)");
+            link_md(text, url, out);
             i += used;
             continue;
         }
@@ -171,6 +216,14 @@ fn inline(src: &str, names: &dyn Names, reveal: bool, out: &mut String, depth: u
         i += c.len_utf8();
     }
     flush(&mut plain, out);
+}
+
+fn link_md(text: &str, url: &str, out: &mut String) {
+    out.push('[');
+    escape(text, out);
+    out.push_str("](<");
+    out.extend(url.chars().filter(|c| !matches!(c, '<' | '>' | '\\') && !c.is_whitespace() && !c.is_control()));
+    out.push_str(">)");
 }
 
 fn code(text: &str, out: &mut String) {
