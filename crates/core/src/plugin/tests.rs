@@ -49,7 +49,7 @@ fn dir(n: &str) -> PathBuf {
 fn start(code: Vec<u8>, id: &str, server: &str) -> (Session, UnboundedReceiver<Event>) {
     load(code.into(), false, &dir(id), Values::new()).unwrap();
     let (tx, rx) = unbounded_channel();
-    (Session::start(id, Some(&json!({"server": server, "password": "hunter2"}).to_string()), tx).unwrap(), rx)
+    (Session::start(id, Some([("server".to_string(), server.to_string()), ("password".into(), "hunter2".into())].into()), tx).unwrap(), rx)
 }
 async fn next(rx: &mut UnboundedReceiver<Event>) -> Event { tokio::time::timeout(Duration::from_secs(20), rx.recv()).await.expect("in time").expect("an event") }
 
@@ -169,7 +169,7 @@ fn small_writes_share_one() {
 #[test]
 fn networks_are_saved_by_name() {
     use crate::Net;
-    for (n, j) in [(Net::Fluxer, "\"fluxer\""), (Net::Stoat, "\"stoat\""), (Net::plugin("irc"), "\"plugin:irc\"")] {
+    for (n, j) in [(Net::FLUXER, "\"fluxer\""), (Net::STOAT, "\"stoat\""), (Net::plugin("irc"), "\"plugin:irc\"")] {
         assert_eq!(serde_json::to_string(&n).unwrap(), j);
         assert_eq!(serde_json::from_str::<Net>(j).unwrap(), n);
     }

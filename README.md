@@ -1,6 +1,6 @@
 # Rusty Lobby
 
-Fluxer, Stoat and IRC in one client, written in Rust, with plugins for more. Android first, with Windows and Linux from the same code.
+Fluxer, Stoat and IRC in one client, written in Rust. Each network is a plugin, and others can be added. Android first, with Windows and Linux from the same code.
 
 An independent project, not made or endorsed by Fluxer or Stoat.
 
@@ -19,13 +19,15 @@ An independent project, not made or endorsed by Fluxer or Stoat.
 - Fluxer's direct (peer-to-peer) calls. The app asks first, because the others can see your IP address.
 - Notifications after the window is closed. Android runs a small service for this, and desktops keep an icon near the clock.
 - 11 themes in the style of Discord, and 12 seasonal looks that change by date. Settings has a switch to turn them off.
-- Plugins, each closed off from the rest of the app. IRC and a chat log are included (see below).
+- Plugins, each closed off from the rest of the app (see below).
 - Proxies, Tor, and keeping to one network interface such as a VPN (see below).
 - An API console with every request in both published APIs (Fluxer's admin-only ones left out), for whatever has no screen of its own yet.
 
 ## Plugins
 
-Settings, Plugins. All are off until you turn them on, and each one first says what it wants to do. A plugin runs in a WebAssembly sandbox: it can't see your Fluxer or Stoat sign-ins, open other files, or connect anywhere you didn't agree to.
+Settings, Plugins. Every network runs in a WebAssembly sandbox of its own: it can't see the sign-ins of the others, open other files, or connect anywhere but its own servers. Fluxer and Stoat are on from the start and can be turned off. Anything else is off until you turn it on, and first says what it wants to do.
+
+- **Fluxer** and **Stoat**: everything listed above.
 
 - **IRC**: Libera.Chat, OFTC, any other network, or your own bouncer. Encrypted by default, with account sign-in (SASL), colours, history, replies and reactions where the server has them, channel lists, topics, bans, `/` commands and people you follow.
 - **Chat log**: keeps messages from every network in plain text or JSON files on your device. Read and search them in the app. It writes every ten minutes unless you change that.
@@ -69,7 +71,7 @@ Maximum also takes 25 dB more than Strong out of the pauses. Gate and Classic ar
 ## Not there yet
 
 - Passkeys inside the app itself. Phones only allow those for a site's own apps, so signing in goes through your browser.
-- Voice and file uploads in plugins. IRC file transfers (DCC) are left out on purpose, because they show your address to the other person.
+- IRC file transfers (DCC) are left out on purpose, because they show your address to the other person.
 - IRC and the chat log while the app is swiped away on Android. They stay on while it's only in the background.
 - Notifications through Google's push service. That needs a server run by the app's maker.
 
@@ -108,9 +110,9 @@ To sign Android builds with your own key, so updates install over each other, ad
 
 | Folder | What's in it |
 | --- | --- |
-| `crates/core` | Both networks behind one client, plus themes, formatting and settings |
+| `crates/core` | The plugin sandbox, one client for every network, themes, formatting and settings |
 | `crates/net` | Every connection: proxies, Tor, interfaces |
-| `plugins` | IRC, the chat log, and the kit to write others |
+| `plugins` | Fluxer, Stoat, IRC, the chat log, and the kit to write others |
 | `crates/voice` | Calls, camera and screen sharing, over LiveKit or directly |
 | `crates/denoise` | Noise cancelling |
 | `crates/app` | The interface (Slint) and app logic |

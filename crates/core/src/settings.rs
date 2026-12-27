@@ -217,7 +217,7 @@ mod tests {
         let mut s = Store::open(&dir);
         assert!(s.data.seasonal);
         s.data.seasonal = false;
-        s.data.accounts.push(Account { net: Net::Stoat, origin: String::new(), token: "t".into(), name: "dave".into() });
+        s.data.accounts.push(Account { net: Net::STOAT, origin: String::new(), token: "t".into(), name: "dave".into() });
         assert!(s.save().unwrap());
         assert!(!s.save().unwrap(), "an unchanged save must not write");
         assert!(!Store::open(&dir).save().unwrap());

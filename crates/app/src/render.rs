@@ -501,7 +501,7 @@ impl App {
         ui.set_set_audio(s.share_audio);
         ui.set_set_quality(format!("{}p, {} fps", s.share_height, s.share_fps).into());
         ui.set_set_connection(self.conn_label().into());
-        ui.set_set_plugins(match self.store.data.plugins.iter().filter(|p| p.on).count() { 0 => "None on".into(), n => format!("{n} on").into() });
+        ui.set_set_plugins(match self.plugins_on() { 0 => "None on".into(), n => format!("{n} on").into() });
         ui.set_set_mic(or(&s.mic));
         ui.set_set_speaker(or(&s.speaker));
     }

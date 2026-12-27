@@ -164,11 +164,15 @@ adb shell input tap $((540 - $(px "$gap"))) $((nav - $(px 40))); sleep 8
 alive "with the camera on"; drawn "camera"
 camera_on() { adb shell dumpsys media.camera | grep -E "^\(?Camera ID: .*app.rustylobby" || true; }
 [ -n "$(camera_on)" ] || fail "the camera isn't in use"
-cp /tmp/screen.png /tmp/a.png; sleep 1; drawn "camera a moment later"
-python3 -c "
+cp /tmp/screen.png /tmp/a.png; moves=
+# The emulated camera sometimes takes a break of several seconds.
+for _ in $(seq 12); do
+    sleep 2; adb exec-out screencap -p > /tmp/screen.png
+    python3 -c "
 from PIL import Image, ImageChops
-d = ImageChops.difference(Image.open('/tmp/a.png').convert('RGB'), Image.open('/tmp/screen.png').convert('RGB')).getbbox()
-print('ok: the picture moves' if d else 'the picture stands still'); assert d" || fail "the camera picture doesn't move"
+assert ImageChops.difference(Image.open('/tmp/a.png').convert('RGB'), Image.open('/tmp/screen.png').convert('RGB')).getbbox()" 2>/dev/null && { moves=1; break; }
+done
+[ -n "$moves" ] || fail "the camera picture doesn't move"; echo "ok: the picture moves"
 adb shell input keyevent HOME; sleep 4
 [ -z "$(camera_on)" ] || fail "the camera stayed on after leaving the app"
 echo "ok: camera off once the app isn't on screen"

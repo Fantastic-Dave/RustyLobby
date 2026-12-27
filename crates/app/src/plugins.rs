@@ -189,8 +189,10 @@ impl App {
 
     // ------------------------------------------------------------ its pages
 
+    pub fn plugins_on(&self) -> usize { self.known.iter().filter(|k| choice_of(&self.store.data.plugins, &k.manifest.id).on).count() }
+
     pub fn plugins_ui(&mut self) {
-        let on = |id: &str| self.store.data.plugins.iter().any(|c| c.id == id && c.on);
+        let on = |id: &str| choice_of(&self.store.data.plugins, id).on;
         let v: Vec<PluginItem> = self.known.iter().map(|k| PluginItem { id: k.manifest.id.as_str().into(), name: k.manifest.name.as_str().into(), about: k.manifest.about.as_str().into(), note: format!("{}{}", k.manifest.version, if k.included { ", comes with the app".into() } else { format!(", by {}", k.manifest.author) }).into(), on: on(&k.manifest.id) }).collect();
         self.ui.set_plugins(ModelRc::new(VecModel::from(v)));
         if self.ui.get_page() == "plugin" { let id = self.plugin_open.clone(); self.plugin_page(&id) }
@@ -198,7 +200,7 @@ impl App {
 
     pub fn plugin_page(&mut self, id: &str) {
         let Some(k) = self.known.iter().find(|k| k.manifest.id == id) else { return };
-        let on = self.store.data.plugins.iter().any(|c| c.id == id && c.on);
+        let on = choice_of(&self.store.data.plugins, &id).on;
         let m = k.manifest.clone();
         let included = k.included;
         self.plugin_open = id.into();
@@ -266,7 +268,9 @@ impl App {
     }
     pub fn nets_ui(&mut self) {
         let v: Vec<slint::SharedString> = self.nets().iter().map(|n| n.label().into()).collect();
-        self.ui.set_add_nets(ModelRc::new(VecModel::from(v)))
+        let n = v.len() as i32;
+        self.ui.set_add_nets(ModelRc::new(VecModel::from(v)));
+        self.add_net(self.ui.get_add_net().clamp(0, (n - 1).max(0)))
     }
 
     pub fn add_net(&mut self, i: i32) {

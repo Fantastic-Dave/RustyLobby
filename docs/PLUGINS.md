@@ -2,9 +2,10 @@
 
 A plugin is one `.wasm` file that adds a network, such as IRC, or a feature, such as the chat log. People add it in Settings, Plugins. The same file works on Android, Windows and Linux.
 
-Both included plugins are written with the same kit and have no special rights:
+Everything the app can talk to is a plugin, Fluxer and Stoat included. The ones that come with it are written with the same kit and run in the same sandbox:
 
-- [`plugins/irc`](../plugins/irc) is a full network: sign-in, channels, private messages, history, menus and commands.
+- [`plugins/irc`](../plugins/irc) speaks its protocol over a plain connection: sign-in, channels, private messages, history, menus and commands.
+- [`plugins/fluxer`](../plugins/fluxer) and [`plugins/stoat`](../plugins/stoat) are complete networks with voice, video, files and roles, over HTTPS and WebSockets.
 - [`plugins/logger`](../plugins/logger) watches messages and keeps files. It's the shorter one to start from.
 
 ## The smallest one
@@ -92,21 +93,24 @@ People see these before a plugin runs, in plain words. Anything else is refused.
 | --- | --- |
 | `"connect": ["irc.example.org:6697"]` | Connecting to that server and port |
 | `"connect": ["account"]` | Connecting to the server in the account's `server` field, and no other |
+| `"web": ["api.example.com", "*.example.net"]` | HTTPS requests and WebSockets to those servers |
+| `"web": ["account"]` | The same to the server the person enters, and those it names at the paths in `discover` |
 | `"messages": true` | Seeing every message sent or received, on every network |
 | `"files": true` | Text files in a folder of its own |
 | `"notify": true` | Notifications |
 
-A plugin never gets the sign-ins of Fluxer, Stoat or another plugin, and can't reach other files, the clipboard, the microphone or the screen. It doesn't learn the device's address on the network either: its connections are made by the app, through whatever proxy or VPN is set.
+A plugin never gets the sign-ins of another plugin, and can't reach other files, the clipboard, the microphone or the screen. It doesn't learn the device's address on the network either: its connections are made by the app, through whatever proxy or VPN is set.
 
-`messages` together with `connect` means a plugin could pass on what it reads. The app says so when someone turns it on.
+`messages` together with `connect` or `web` means a plugin could pass on what it reads. The app says so when someone turns it on.
 
 ## Limits
 
 | | |
 | --- | --- |
-| Memory | 96 MB |
+| Memory | 96 MB, or 256 MB for a network that is `full` |
 | Work for each call | A few seconds, then it's stopped and started again. After five failures in ten minutes it stays off |
-| Connections | 4 at a time |
+| Connections | 4 at a time, and 8 requests |
+| Answer to one request | 32 MB |
 | Size of the file | 16 MB |
 | Remembered with `host::put` | 256 KB |
 | Files | 2 GB |
@@ -123,7 +127,17 @@ Put a `network` part in `plugin.json` with the sign-in form, what the network ca
 
 Message IDs have to sort by age. `rl_plugin_kit::message_id` makes them from the time.
 
-Plugins can't carry voice, video or file uploads yet.
+### Networks with everything
+
+IRC gets by with the simple types. For roles, polls, stages, uploads and calls, set `"full": true` in `network` and use [`full`](../plugins/api/src/full.rs), the types the app itself works with:
+
+- Send `Ev::World` once signed in, and `Ev::Full` for each change after that.
+- Answer `Req::Full` with an `Outcome`. The simple requests, such as `Req::Edit`, come as they do for everyone.
+- `web` in the kit has requests, WebSockets, timers and `spawn` as ordinary `async` code.
+- Files stay with the app. `Call::Send` names them, and `Body::Form` puts them in a request by number, so large uploads never pass through the plugin.
+- For a call, answer with a `VoiceGrant` holding a LiveKit address and token. The app does the rest.
+- The person's session is in the account's `token` field, and their own server in `server`, empty for the usual one. A copy with no `token` is only there to sign someone in.
+- Set `parallel` if being signed in twice does no harm. Android's background service then runs the plugin while the app is closed.
 
 ## Testing
 

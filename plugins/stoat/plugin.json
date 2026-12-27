@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "author": "Rusty Lobby",
   "about": "Servers, private messages, voice and video on Stoat (formerly Revolt), or on a server of your own that runs it.",
-  "permissions": { "web": ["account", "*.stoat.chat", "*.revolt.chat"] },
+  "permissions": { "web": ["account", "*.stoat.chat", "*.stoatusercontent.com"] },
   "network": {
     "tag": "S",
     "colour": "#b7410e",

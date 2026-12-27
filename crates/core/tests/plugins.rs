@@ -30,7 +30,7 @@ impl Person {
         let mut a = json!({"server": "127.0.0.1", "nick": "dave", "tls": "", "port": "6667"});
         for (k, v) in more.as_object().unwrap() { a[k] = v.clone() }
         let (tx, rx) = unbounded_channel();
-        Person { c: Client::connect(Net::plugin("irc"), None, a.to_string(), tx).await.unwrap(), rx, st: State::default(), shown: vec![], account: None }
+        Person { c: Client::connect(Net::plugin("irc"), "", &a.to_string(), tx).unwrap(), rx, st: State::default(), shown: vec![], account: None }
     }
     /// Lets things happen until `f` is content.
     async fn until(&mut self, what: &str, f: impl Fn(&Person) -> bool) {
@@ -44,7 +44,7 @@ impl Person {
     }
     async fn say(&mut self, ch: &str, t: &str) -> Result<(Option<rl_core::Message>, Option<Answer>), String> { self.c.send(ch, OutMessage { content: t.into(), nonce: "n".into(), ..Default::default() }).await.map_err(|e| e.to_string()) }
     /// Opens a channel the way the app does, so messages are kept.
-    async fn open(&mut self, ch: &str) { let ((m, u, _), end) = self.c.history(ch, None, 50, "me").await.unwrap(); self.st.add_history(ch, m, u, vec![], end) }
+    async fn open(&mut self, ch: &str) { let ((m, u, _), end) = self.c.history(ch, None, 50).await.unwrap(); self.st.add_history(ch, m, u, vec![], end) }
     fn texts(&self, ch: &str) -> Vec<String> { self.st.messages.get(ch).map(|m| m.values().filter(|m| m.system.is_none()).map(|m| m.content.clone()).collect()).unwrap_or_default() }
 }
 

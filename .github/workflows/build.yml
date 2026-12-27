@@ -40,10 +40,12 @@ jobs:
           echo "CC=clang-21" >> "$GITHUB_ENV"; echo "CXX=clang++-21" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --workspace --locked
-      - name: The plugins on a real IRC server
+      - name: The plugins on a real IRC server and stand-ins for the others
         run: |
           cd plugins && cargo test --locked && cargo build --release --locked --target wasm32-unknown-unknown && cd ..
           tests/irc.sh plugins/target/wasm32-unknown-unknown/release
+          pip install -q --break-system-packages aiohttp pillow
+          tests/networks.sh plugins/target/wasm32-unknown-unknown/release
       - name: Two-person call on a real LiveKit server
         run: |
           curl -sL https://github.com/livekit/livekit/releases/download/v1.9.1/livekit_1.9.1_linux_amd64.tar.gz | tar xz livekit-server
@@ -73,7 +75,11 @@ jobs:
       - name: The real servers answer
         # Not our servers, so an outage there shouldn't stop a build.
         continue-on-error: true
-        run: cargo test --release --locked -p rl-core --lib -- --ignored --nocapture real_servers
+        shell: bash
+        run: |
+          (cd plugins && cargo build --release --locked --target wasm32-unknown-unknown -p fluxer -p stoat)
+          export RL_PLUGINS=$PWD/plugins/target/wasm32-unknown-unknown/release
+          cargo test --release --locked -p rl-core --lib --test networks -- --ignored --nocapture real_servers
       - name: It opens a window and stays up
         shell: pwsh
         run: |
@@ -178,7 +184,7 @@ jobs:
         run: |
           cd out && sha256sum * > SHA256SUMS.txt
           title="Rusty Lobby $GITHUB_REF_NAME (untested)"
-          notes="Untested pre-release. The app was tried against stand-in servers on an emulated phone and on Windows and Linux machines, not yet with real Fluxer or Stoat accounts or on a real phone."
+          notes="Untested pre-release. The app was tried against stand-in servers on an emulated phone and on Windows and Linux machines, and signing in and messages with real accounts on a real phone. The rest hasn't been tried for real yet."
           # Made on GitHub's website, the release is already there and only needs its files.
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "$title" --notes "$notes"

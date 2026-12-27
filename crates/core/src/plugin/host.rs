@@ -279,17 +279,8 @@ impl Host {
         });
     }
 
-    /// Whether the plugin may talk to this address. Only ever encrypted, except to a server at home.
     fn may_reach(&self, url: &str) -> Option<url::Url> {
-        let u = url::Url::parse(url).ok()?;
-        let at = (u.host_str()?.to_ascii_lowercase(), u.port_or_known_default()?);
-        let web = &self.plugin.manifest.permissions.web;
-        let own = if web.iter().any(|w| w == "account") { self.account.as_ref().and_then(|a| url::Url::parse(a.get("server")?).ok()) } else { None };
-        let mine = own.as_ref().is_some_and(|o| o.host_str().is_some_and(|h| h.eq_ignore_ascii_case(&at.0)) && o.port_or_known_default() == Some(at.1));
-        let listed = web.iter().any(|w| match w.strip_prefix("*.") { Some(end) => at.0 == end || at.0.strip_suffix(end).is_some_and(|x| x.ends_with('.')), None => at.0 == *w });
-        let safe = match u.scheme() { "https" | "wss" => true, "http" | "ws" => crate::safety::endpoint(url, own.as_ref().map_or("", |o| o.as_str())).is_ok(), _ => false };
-        // A name and password in the address would only be there to mislead.
-        (safe && u.username().is_empty() && (mine || listed && u.port().is_none() || self.named.lock().unwrap().contains(&at))).then_some(u)
+        reach(&self.plugin.manifest.permissions.web, self.account.as_ref().and_then(|a| a.get("server")).map(String::as_str), &self.named.lock().unwrap(), url)
     }
 
     fn http(&mut self, id: u32, method: String, url: String, headers: Vec<(String, String)>, body: Option<Body>) {
@@ -319,8 +310,9 @@ impl Host {
                 r = r.multipart(form)
             }
         }
-        // What the person's own server says it's made of, it may be asked for as well.
-        let names = self.plugin.manifest.network.as_ref().is_some_and(|n| n.discover.iter().any(|d| d == u.path())) && self.named_by(&u);
+        // What the person's own server says it's made of, it may be asked for as well. The included
+        // plugins also follow their service when it moves to other names.
+        let names = self.plugin.manifest.network.as_ref().is_some_and(|n| n.discover.iter().any(|d| d == u.path())) && (self.named_by(&u) || self.plugin.included);
         let (named, own, places) = (self.named.clone(), url, self.places.clone());
         crate::runtime().spawn(async move {
             let _place = places.acquire_owned().await;
@@ -394,5 +386,59 @@ fn addresses(v: &serde_json::Value, f: &mut impl FnMut(&str)) {
         serde_json::Value::Array(l) => l.iter().for_each(|x| addresses(x, f)),
         serde_json::Value::Object(o) => o.values().for_each(|x| addresses(x, f)),
         _ => {}
+    }
+}
+
+/// The address, if the plugin may talk to it. Only ever encrypted, except to a server at home.
+fn reach(web: &[String], server: Option<&str>, named: &std::collections::HashSet<(String, u16)>, url: &str) -> Option<url::Url> {
+    let u = url::Url::parse(url).ok()?;
+    let at = (u.host_str()?.to_ascii_lowercase(), u.port_or_known_default()?);
+    let own = if web.iter().any(|w| w == "account") { server.and_then(|s| url::Url::parse(s).ok()) } else { None };
+    let mine = own.as_ref().is_some_and(|o| o.host_str().is_some_and(|h| h.eq_ignore_ascii_case(&at.0)) && o.port_or_known_default() == Some(at.1));
+    let listed = web.iter().any(|w| match w.strip_prefix("*.") { Some(end) => at.0 == end || at.0.strip_suffix(end).is_some_and(|x| x.ends_with('.')), None => at.0 == *w });
+    let safe = match u.scheme() { "https" | "wss" => true, "http" | "ws" => crate::safety::endpoint(url, own.as_ref().map_or("", |o| o.as_str())).is_ok(), _ => false };
+    // A name and password in the address would only be there to mislead.
+    (safe && u.username().is_empty() && u.password().is_none() && (mine || listed && u.port().is_none() || named.contains(&at))).then_some(u)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugins_only_reach_what_was_agreed_to() {
+        let web: Vec<String> = ["account", "*.fluxer.app", "one.example"].map(String::from).to_vec();
+        let named = [("media.home.example".to_string(), 443)].into();
+        let may = |server: &str, url: &str| reach(&web, Some(server), &named, url).is_some();
+        for ok in ["https://fluxer.app/x", "wss://gateway.fluxer.app/", "https://API.FLUXER.APP/v1", "https://one.example/", "https://media.home.example/a", "https://chat.home.example:8443/api"] { assert!(may("https://chat.home.example:8443", ok), "{ok}") }
+        for bad in [
+            "https://notfluxer.app/", "https://fluxer.app.evil.example/", "https://evil.example/?https://fluxer.app", "https://fluxer.app@evil.example/", "https://a:b@fluxer.app/", "https://two.one.example/",
+            "http://fluxer.app/", "ws://gateway.fluxer.app/", "https://fluxer.app:8443/", "https://chat.home.example/", "https://chat.home.example:9/", "https://127.0.0.1/", "http://127.0.0.1:9100/", "http://192.168.1.1/", "file:///etc/passwd", "ftp://fluxer.app/", "", "fluxer.app",
+        ] { assert!(!may("https://chat.home.example:8443", bad), "{bad}") }
+        // Without encryption only at home, and only to the server that was entered.
+        assert!(may("http://127.0.0.1:9100", "http://127.0.0.1:9100/v1") && !may("http://127.0.0.1:9100", "http://127.0.0.1:22/"));
+        // Without leave to use it, the account's server is as foreign as any.
+        assert!(reach(&web[1..], Some("https://chat.home.example"), &named, "https://chat.home.example/").is_none());
+        assert!(reach(&[], None, &Default::default(), "https://fluxer.app/").is_none());
+    }
+
+    /// As the real services gave them in December 2026.
+    #[test]
+    fn the_real_services_are_within_reach() {
+        for (m, l) in [
+            (include_str!("../../../../plugins/fluxer/plugin.json"), &["https://web.fluxer.com/.well-known/fluxer", "https://fluxer.com/api/v1/x", "wss://gateway.fluxer.com/?v=1", "https://web.fluxer.app/.well-known/fluxer"][..]),
+            (include_str!("../../../../plugins/stoat/plugin.json"), &["https://api.stoat.chat/", "wss://events.stoat.chat/?version=1", "https://cdn.stoatusercontent.com/attachments"][..]),
+        ] {
+            let m: Manifest = serde_json::from_str(m).unwrap();
+            for u in l { assert!(reach(&m.permissions.web, Some(""), &Default::default(), u).is_some(), "{} can't reach {u}", m.name) }
+        }
+    }
+
+    #[test]
+    fn finds_the_servers_a_server_names() {
+        let mut l = vec![];
+        addresses(&serde_json::json!({"ws": "wss://a.b", "f": [{"url": "https://c.d/x"}, 3, null, "no"]}), &mut |a| l.push(a.to_string()));
+        l.sort();
+        assert_eq!(l, ["https://c.d/x", "wss://a.b"]);
     }
 }

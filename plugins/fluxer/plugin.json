@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "author": "Rusty Lobby",
   "about": "Servers, private messages, voice, video and stages on Fluxer, or on a server of your own that runs it.",
-  "permissions": { "web": ["account", "*.fluxer.com", "*.fluxer.app", "*.fluxer.gg", "*.fluxer.media"] },
+  "permissions": { "web": ["account", "*.fluxer.com", "*.fluxer.app", "*.fluxerusercontent.com"] },
   "network": {
     "tag": "F",
     "colour": "#3f6fd8",

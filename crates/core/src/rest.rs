@@ -183,4 +183,16 @@ mod tests {
         assert_eq!(seg("../a?b#c"), "..%2Fa%3Fb%23c");
         assert_eq!(seg("👍"), "%F0%9F%91%8D");
     }
+
+    /// The real services' live connections, without signing in. Says nothing but hello, and needs the internet.
+    #[tokio::test]
+    #[ignore]
+    async fn real_servers_answer() {
+        use futures_util::StreamExt;
+        rl_net::set_route(rl_net::Route::system());
+        let mut s = socket("wss://gateway.fluxer.com/?v=1&encoding=json", "t").await.expect("Fluxer's live connection");
+        let hello = tokio::time::timeout(Duration::from_secs(15), s.next()).await.expect("in time").expect("a message").expect("readable").into_text().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&hello).unwrap()["op"], 10);
+        socket("wss://events.stoat.chat/?version=1&format=json", "t").await.expect("Stoat's live connection");
+    }
 }

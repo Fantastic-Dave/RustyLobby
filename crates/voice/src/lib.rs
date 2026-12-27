@@ -154,7 +154,7 @@ impl Voice {
 /// Why a call can't start with the proxy or network interface chosen now.
 pub fn blocked() -> Option<String> {
     let r = rl_net::route();
-    if r.proxy.is_some() && !r.calls_outside { return Some("Calls can't go through a proxy, so they're off while one is in use. Settings, Connection can let them go without it.".into()) }
+    if r.proxy.is_some() && !r.calls_outside { return Some("Calls can't go through a proxy, so they're off while one is in use. You can allow them outside it in Settings, Proxy, Tor and VPN.".into()) }
     if !r.interface.is_empty() && !rl_net::interfaces().iter().any(|i| i.name == r.interface && !i.ips.is_empty()) { return Some(format!("{} isn't connected, so calls are off", r.interface)) }
     None
 }

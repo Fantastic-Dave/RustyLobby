@@ -277,7 +277,7 @@ mod tests {
         d
     }
     fn acc() -> Vec<Account> {
-        vec![Account { net: Net::Fluxer, origin: String::new(), token: "flx_supersecret".into(), name: "dave".into() }]
+        vec![Account { net: Net::FLUXER, origin: String::new(), token: "flx_supersecret".into(), name: "dave".into() }]
     }
 
     #[test]
