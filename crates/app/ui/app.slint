@@ -173,6 +173,7 @@ export component App inherits Window {
     in property <string> chan-title;
     in property <string> chan-topic;
     in property <int> chan-kind;
+    in property <bool> chan-pins;
     in property <string> composer-hint;
     in property <string> context;
     in property <string> typing;
@@ -432,7 +433,7 @@ export component App inherits Window {
                             }
                             if root.chan-kind == 1 || root.chan-kind == 6 || root.chan-kind == 20: VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/call.svg"); label: "Join voice"; clicked => { root.act("call", "", ""); } } }
                             VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/search.svg"); label: "Search this channel"; clicked => { root.act("search", "", ""); } } }
-                            if root.width > 460px: VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/pin.svg"); label: "Pinned messages"; clicked => { root.act("pins", "", ""); } } }
+                            if root.width > 460px && root.chan-pins: VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/pin.svg"); label: "Pinned messages"; clicked => { root.act("pins", "", ""); } } }
                             VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/people.svg"); label: "People"; tint: root.show-people && root.roomy ? Theme.text : Theme.muted; clicked => { if root.roomy { root.show-people = !root.show-people; } else { root.page = "people"; } } } }
                             VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/more.svg"); label: "Channel options"; clicked => { root.act("channel-menu", "", ""); } } }
                         }

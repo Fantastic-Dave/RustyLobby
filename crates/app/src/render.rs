@@ -239,6 +239,7 @@ impl App {
         self.ui.set_chan_title(if hash { format!("# {name}") } else { name.clone() }.into());
         self.ui.set_chan_topic(c.topic.replace('\n', " ").into());
         self.ui.set_chan_kind(kind);
+        self.ui.set_chan_pins(builtin);
         self.ui.set_composer_hint(if forum { String::new() } else { format!("Message {}{name}", if hash { "#" } else { "" }) }.into());
         self.ui.set_list_title(self.list.as_ref().map(|l| l.0.clone()).unwrap_or_default().into());
         self.ui.set_loading(self.loading);

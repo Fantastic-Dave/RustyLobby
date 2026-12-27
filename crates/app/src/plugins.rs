@@ -132,7 +132,7 @@ impl App {
             x.save();
             x.run_plugin(i);
             x.plugins_ui();
-            if x.known[i].manifest.network.is_some() { let n = x.known[i].manifest.name.clone(); x.toast(&format!("{n} is on. Add an account to use it.")) }
+            if x.known[i].manifest.network.is_some() && !x.accs.iter().any(|a| a.cfg.net == Net::plugin(&id)) { let n = x.known[i].manifest.name.clone(); x.toast(&format!("{n} is on. Add an account to use it.")) }
         }))
     }
 
@@ -474,8 +474,11 @@ mod tests {
     #[test]
     fn the_included_ones_are_sound_and_ask_first() {
         let k = known(&[]);
-        assert_eq!(k.iter().map(|k| k.manifest.id.as_str()).collect::<Vec<_>>(), ["irc", "chat-log"]);
-        for x in &k {
+        assert_eq!(k.iter().map(|k| k.manifest.id.as_str()).collect::<Vec<_>>(), ["fluxer", "stoat", "irc", "chat-log"]);
+        // Fluxer and Stoat are there from the start, and nothing else is.
+        assert_eq!(k.iter().map(|x| agreed(x, &choice_of(&[], &x.manifest.id))).collect::<Vec<_>>(), [true, true, false, false]);
+        assert!(!agreed(&k[0], &choice_of(&[PluginChoice { id: "fluxer".into(), ..Default::default() }], "fluxer")), "off stays off");
+        for x in &k[2..] {
             let c = PluginChoice { id: x.manifest.id.clone(), on: true, ..Default::default() };
             assert!(!agreed(x, &c), "nothing was agreed to yet");
             let mut yes = PluginChoice { granted: x.manifest.permissions.clone(), ..c };
@@ -483,14 +486,17 @@ mod tests {
             yes.granted.connect.push("other.example:1".into());
             assert!(!agreed(x, &yes), "different permissions ask again");
         }
-        let other = Known { included: false, manifest: k[0].manifest.clone(), hash: "new".into(), code: Cow::Borrowed(&[]) };
+        let other = Known { included: false, manifest: k[2].manifest.clone(), hash: "new".into(), code: Cow::Borrowed(&[]) };
         let c = PluginChoice { id: "x".into(), on: true, hash: "old".into(), granted: other.manifest.permissions.clone(), ..Default::default() };
         assert!(!agreed(&other, &c), "a changed file asks again");
+        // Someone else's plugin can't be on from the start by calling itself Fluxer.
+        let fake = Known { included: false, manifest: k[0].manifest.clone(), hash: "new".into(), code: Cow::Borrowed(&[]) };
+        assert!(!agreed(&fake, &choice_of(&[], "fluxer")));
     }
 
     #[test]
     fn pasted_server_addresses() {
-        let f = rl_core::plugin::manifest(INCLUDED[0].1).unwrap().network.unwrap().fields;
+        let f = rl_core::plugin::manifest(INCLUDED[2].1).unwrap().network.unwrap().fields;
         let v = |s: &str| App::account_of(&f, [("server".to_string(), s.to_string()), ("nick".into(), " dave ".into())].into());
         let ok = v("ircs://irc.example.com:7000/#x").unwrap();
         assert_eq!((ok["server"].as_str(), ok["port"].as_str(), ok["nick"].as_str(), ok["tls"].as_str()), ("irc.example.com", "7000", "dave", "1"));

@@ -371,7 +371,6 @@ impl App {
                 if changed { self.save_accounts() }
                 // History was dropped with the old state, so the open channel is loaded again.
                 if self.channel.as_ref().is_some_and(|c| c.0 == id) { self.load(None) }
-                if self.channel.is_none() && self.server.is_none() { self.ui.set_page("chat".into()) }
             }
         }
         if side { self.render_side() }
