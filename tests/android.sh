@@ -323,7 +323,7 @@ adb shell svc wifi enable; wait_for "JOIN" 3 180
 echo "ok: keeps to the chosen network"; alive "at the end"
 
 # ---- a call on a Mumble server, whose sound a plugin carries, also with the app in the background
-sudo apt-get install -y mumble-server > /dev/null; sudo systemctl stop mumble-server 2>/dev/null || true
+sudo apt-get update > /dev/null; sudo apt-get install -y mumble-server > /dev/null; sudo systemctl stop mumble-server 2>/dev/null || true
 printf 'database=%s/mumble.sqlite\nlogfile=\nhost=0.0.0.0\nport=64738\n' "$work" > "$work/mumble.ini"; chmod 777 "$work"
 mumble-server -ini "$work/mumble.ini" -fg > /tmp/mumble.log 2>&1 &
 for _ in $(seq 40); do (exec 3<>/dev/tcp/127.0.0.1/64738) 2>/dev/null && break; sleep 0.5; done
