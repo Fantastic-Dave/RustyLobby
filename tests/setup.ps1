@@ -23,7 +23,9 @@ Need ($entry.DisplayVersion -eq $args[0]) "it's in the list of apps as version $
 
 # As at sign-in: running, but without a window until it's opened.
 $p = Open $exe '--background'; Start-Sleep 10; $p.Refresh()
-Need (-not $p.HasExited -and $p.MainWindowHandle -eq 0) 'starts quietly'
+"after starting quietly: ended $($p.HasExited), window '$($p.MainWindowTitle)'"
+# The part that handles events has an invisible window without a title.
+Need (-not $p.HasExited -and $p.MainWindowTitle -notlike '*Rusty Lobby*') 'starts quietly'
 Need ((Go $exe @()) -eq 0) 'a second copy hands over'
 Start-Sleep 3; $p.Refresh()
 Need ($p.MainWindowTitle -like '*Rusty Lobby*') 'and the window opens'
