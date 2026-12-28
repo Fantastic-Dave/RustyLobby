@@ -42,9 +42,6 @@ class Sound : public webrtc::AudioTransport {
     c.pipeline.maximum_internal_processing_rate = kRate;
     c.high_pass_filter.enabled = true;
     c.echo_canceller.enabled = echo;
-#if defined(__ANDROID__)
-    c.echo_canceller.mobile_mode = true;
-#endif
     c.gain_controller2.enabled = gain;
     c.gain_controller2.adaptive_digital.enabled = gain;
     c.noise_suppression.enabled = noise;
