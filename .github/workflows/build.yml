@@ -46,6 +46,9 @@ jobs:
           tests/irc.sh plugins/target/wasm32-unknown-unknown/release
           pip install -q --break-system-packages aiohttp pillow
           tests/networks.sh plugins/target/wasm32-unknown-unknown/release
+          sudo apt-get install -y mumble-server
+          sudo systemctl stop mumble-server || true
+          tests/mumble.sh plugins/target/wasm32-unknown-unknown/release
       - name: Two-person call on a real LiveKit server
         run: |
           curl -sL https://github.com/livekit/livekit/releases/download/v1.9.1/livekit_1.9.1_linux_amd64.tar.gz | tar xz livekit-server
@@ -175,7 +178,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: android }
       - name: Open the app on an emulated phone
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: |
           pip install --break-system-packages aiohttp pillow
           bash tests/android.sh RustyLobby-android-x86_64.apk

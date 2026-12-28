@@ -175,3 +175,69 @@ fn networks_are_saved_by_name() {
     }
     assert!(serde_json::from_str::<Net>("\"other\"").is_err());
 }
+
+/// Hands over something said each time it's told anything.
+fn speaks(info: &serde_json::Value) -> Vec<u8> {
+    let quoted = info.to_string().replace('"', "\\\"");
+    wat::parse_str(format!(r#"(module
+        (import "rusty_lobby" "call" (func $call (param i32 i32) (result i32)))
+        (memory (export "memory") 4) (data (i32.const 0) "\03\07\00\00\00\02\00\00\00\01abc")
+        (func (export "rl_alloc") (param i32) (result i32) (i32.const 65536))
+        (func (export "rl_run") (param $p i32) (param $n i32) (drop (call $call (i32.const 0) (i32.const 13))))
+        (@custom "rusty-lobby" "{quoted}"))"#)).unwrap()
+}
+
+#[tokio::test]
+async fn only_voice_plugins_are_heard_and_only_in_a_call() {
+    use std::sync::{Arc, Mutex};
+    for (id, voice) in [("speaker", true), ("no-speaker", false)] {
+        let (s, _rx) = start(speaks(&info(id, json!({"permissions": {"connect": ["account"], "voice": voice}}))), id, "x.example");
+        let got = Arc::new(Mutex::new(vec![]));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let g = got.clone();
+        s.hear(Some(Box::new(move |who, at, last, d: &[u8]| g.lock().unwrap().push((who, at, last, d.to_vec())))));
+        assert!(got.lock().unwrap().is_empty(), "what was said before the call");
+        // Telling it something makes it speak. Our own voice only reaches one that may carry it.
+        s.say(1, false, b"us");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(*got.lock().unwrap(), if voice { vec![(7, 2, true, b"abc".to_vec())] } else { vec![] }, "{id}");
+        s.hear(None);
+        s.say(2, false, b"us");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(got.lock().unwrap().len() <= 1, "after the call");
+    }
+}
+
+#[tokio::test]
+async fn loose_packets_need_leave_and_stay_with_the_server() {
+    let to = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = to.local_addr().unwrap().port();
+    let op = |host: &str| json!({"o": "udp", "conn": 1, "host": host, "port": port});
+    for (id, may, server) in [("udp-no", false, "127.0.0.1"), ("udp-else", true, "other.example")] {
+        // It isn't told that the connection is open, only that it's closed.
+        let (_s, _rx) = start(asks(&info(id, json!({"permissions": {"connect": ["account"], "udp": may}})), op("127.0.0.1")), id, server);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let mut b = [0; 9];
+    assert!(tokio::time::timeout(Duration::from_millis(200), to.recv(&mut b)).await.is_err());
+}
+
+/// The certificate is made once and kept with the sign-in, and nothing the plugin saves can replace it.
+#[tokio::test]
+async fn an_identity_is_kept_out_of_the_plugins_reach() {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let op = json!({"o": "connect", "conn": 1, "host": "127.0.0.1", "port": port, "tls": true, "pin": "", "identity": true});
+    let (_s, mut rx) = start(asks(&info("known-as", json!({})), op), "known-as", "127.0.0.1");
+    let Event::Account(a) = next(&mut rx).await else { panic!("no account") };
+    let v: Values = serde_json::from_str(&a).unwrap();
+    assert!(rl_net::tls::Identity::read(&v["_identity"]).is_some());
+    let save = json!({"o": "save_account", "fields": {"nick": "x", "_identity": "mine now", "server": "evil.example"}});
+    load(asks(&info("saver", json!({})), save).into(), false, &dir("saver"), Values::new()).unwrap();
+    let (tx, mut rx) = unbounded_channel();
+    let _s = Session::start("saver", Some([("server", "x.example"), ("_identity", "kept")].map(|(k, v)| (k.to_string(), v.to_string())).into()), tx).unwrap();
+    let Event::Account(a) = next(&mut rx).await else { panic!("no account") };
+    let v: Values = serde_json::from_str(&a).unwrap();
+    assert_eq!((v["_identity"].as_str(), v["server"].as_str(), v["nick"].as_str()), ("kept", "x.example", "x"));
+    assert_eq!(super::host::shown(v).keys().map(String::as_str).collect::<Vec<_>>(), ["nick", "server"]);
+}

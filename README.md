@@ -1,10 +1,10 @@
 # Rusty Lobby
 
-Fluxer, Stoat and IRC in one client, written in Rust. Each network is a plugin, and others can be added. Android first, with Windows and Linux from the same code.
+Fluxer, Stoat, IRC and Mumble in one client, written in Rust. Each network is a plugin, and others can be added. Android first, with Windows and Linux from the same code.
 
 An independent project, not made or endorsed by Fluxer or Stoat.
 
-**Status: 0.4, a pre-release.** Signing in and messages have been used with real accounts on a real phone. Most of the rest has only been run against stand-in servers, a real LiveKit server and a real IRC server.
+**Status: 0.5, a pre-release.** Signing in and messages have been used with real accounts on a real phone. Most of the rest has only been run against stand-in servers, a real LiveKit server, a real IRC server and a real Mumble server.
 
 ## What it does
 
@@ -30,7 +30,10 @@ Settings, Plugins. Every network runs in a WebAssembly sandbox of its own: it ca
 - **Fluxer** and **Stoat**: everything listed above.
 
 - **IRC**: Libera.Chat, OFTC, any other network, or your own bouncer. Encrypted by default, with account sign-in (SASL), colours, history, replies and reactions where the server has them, channel lists, topics, bans, `/` commands and people you follow.
+- **Mumble**: voice and text on any Mumble server, with your choice of noise filter, the server's channels inside channels, private messages, access tokens, and what admins need: moving, muting, kicking and banning people, and creating channels. The app makes a certificate for each account, which is how the server knows you. It's encrypted with your sign-ins, and the plugin never sees it. If you remove the account, it's gone, and so is a name you registered with it. Not there: whispering, positional sound, and using a certificate from the official app.
 - **Chat log**: keeps messages from every network in plain text or JSON files on your device. Read and search them in the app. It writes every ten minutes unless you change that.
+
+TeamSpeak and Ventrilo aren't here, because both are closed: only their makers' own apps are meant to connect. How they talk to their servers isn't published, and TeamSpeak's terms forbid taking its software apart to find out.
 
 Only add others from people you trust. [How to write one](docs/PLUGINS.md).
 
@@ -40,7 +43,7 @@ Settings, *Proxy, Tor and VPN*. What you choose covers every network, pictures a
 
 - **Proxy**: Tor, SOCKS5, SOCKS4a, SOCKS4, HTTP or HTTPS, with a user name and password if needed. Tor has to be running already: Orbot on a phone, or Tor or Tor Browser on a computer. Each account then gets a route of its own.
 - **Network interface**: pick your VPN, and everything stops when it drops, calls included.
-- Calls can't go through a proxy, so they're off while one is set. You can allow them outside it, which shows your real IP address.
+- Calls can't go through a proxy, so they're off while one is set. You can allow them outside it, which shows your real IP address. Mumble is the exception: its voice goes through the proxy with everything else, a little less smoothly.
 - With only an interface chosen, a call's own server is still looked up through your system's DNS.
 - Links open in your browser, which has settings of its own.
 
@@ -72,7 +75,7 @@ Maximum also takes 25 dB more than Strong out of the pauses. Gate and Classic ar
 
 - Passkeys inside the app itself. Phones only allow those for a site's own apps, so signing in goes through your browser.
 - IRC file transfers (DCC) are left out on purpose, because they show your address to the other person.
-- IRC and the chat log while the app is swiped away on Android. They stay on while it's only in the background.
+- IRC, Mumble and the chat log while the app is swiped away on Android. They stay on while it's only in the background.
 - Notifications through Google's push service. That needs a server run by the app's maker.
 
 ## Your data
@@ -95,6 +98,8 @@ Unless you turn on the chat log, messages, pictures and logs are kept in memory 
 - On Windows, any program running as you can ask Credential Manager for the key, so set an app password if account stealers worry you.
 - Links that hide their real address, imitate a known site or use look-alike letters are flagged before they open. So are files that can run code.
 - Hidden and text-reversing characters are removed from names and file names.
+- Most Mumble servers make their own certificate. The app shows you its fingerprint the first time, accepts only that one from then on, and warns you if it changes.
+- A plugin that carries voice only gets your microphone while you're in a call on its network, and never the raw sound of anything else.
 - Sign-ins are only sent over HTTPS, and never follow a redirect to another site.
 - No client can protect you from malware that is already running as you while the app is unlocked. If you think that has happened, sign out everywhere from a clean device and change your password.
 
@@ -112,8 +117,8 @@ To sign Android builds with your own key, so updates install over each other, ad
 | --- | --- |
 | `crates/core` | The plugin sandbox, one client for every network, themes, formatting and settings |
 | `crates/net` | Every connection: proxies, Tor, interfaces |
-| `plugins` | Fluxer, Stoat, IRC, the chat log, and the kit to write others |
-| `crates/voice` | Calls, camera and screen sharing, over LiveKit or directly |
+| `plugins` | Fluxer, Stoat, IRC, Mumble, the chat log, and the kit to write others |
+| `crates/voice` | Calls, camera and screen sharing, over LiveKit, directly, or through a plugin |
 | `crates/denoise` | Noise cancelling |
 | `crates/app` | The interface (Slint) and app logic |
 | `android` | The small Java part Android requires for permissions, cameras, screen capture and the background service |

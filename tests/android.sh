@@ -321,3 +321,45 @@ adb shell am start -W -n $app/.MainActivity > /dev/null; sleep 35; j=$(heard JOI
 [ "$j" = 2 ] || fail "it used another network when Wi-Fi was gone"
 adb shell svc wifi enable; wait_for "JOIN" 3 180
 echo "ok: keeps to the chosen network"; alive "at the end"
+
+# ---- a call on a Mumble server, whose sound a plugin carries, also with the app in the background
+sudo apt-get install -y mumble-server > /dev/null; sudo systemctl stop mumble-server 2>/dev/null || true
+printf 'database=%s/mumble.sqlite\nlogfile=\nhost=0.0.0.0\nport=64738\n' "$work" > "$work/mumble.ini"; chmod 777 "$work"
+mumble-server -ini "$work/mumble.ini" -fg > /tmp/mumble.log 2>&1 &
+for _ in $(seq 40); do (exec 3<>/dev/tcp/127.0.0.1/64738) 2>/dev/null && break; sleep 0.5; done
+print=$(openssl s_client -connect 127.0.0.1:64738 < /dev/null 2>/dev/null | openssl x509 -outform der | sha256sum | cut -d' ' -f1)
+python3 tests/mumble_peer.py 127.0.0.1 64738 Mira > /tmp/mira.log 2>&1 &
+adb shell am force-stop $app; adb shell "rm -rf $data/vault.json"
+python3 - "$print" > /tmp/settings.json <<'P'
+import json, sys
+at = json.dumps({"server": "10.0.2.2", "nick": "dave", "pin": sys.argv[1]})
+print(json.dumps({"seasonal": False, "plugins": [{"id": "mumble", "on": True, "granted": {"connect": ["account"], "udp": True, "voice": True}}], "accounts": [{"net": "plugin:mumble", "origin": "10.0.2.2", "token": at, "name": "dave"}]}))
+P
+adb push /tmp/settings.json $data/settings.json > /dev/null
+adb shell "chown -R $owner:$owner $data; chmod 700 $data; chmod 600 $data/settings.json; restorecon -R $data"
+adb shell am start -W -n $app/.MainActivity > /dev/null
+mira() { for _ in $(seq "$2"); do grep -q "$1" /tmp/mira.log && return; sleep 1; done; adb exec-out screencap -p > "/tmp/screens/$(date +%s) mumble.png"; tail /tmp/mira.log /tmp/mumble.log; fail "Mumble didn't see: $1"; }
+mira "dave channel" 40; mira "dave channel None mute 1 deaf 1" 10; sleep 2
+[ "$(mic)" = 0 ] || fail "the microphone is on without a call"
+adb shell input tap $(px 34) $((bar + $(px 98))); sleep 2; adb shell input tap $(px 180) $((bar + $(px 77))); sleep 2; drawn "Mumble channels"
+adb shell input tap $(px 60) $((bottom - $(px 82))); mira "dave channel None mute 0 deaf 0" 20; sleep 4
+alive "in a Mumble call"; [ "$(mic)" = 1 ] || fail "the microphone isn't on in a Mumble call"
+lit=
+for _ in 1 2 3 4 5 6; do
+    drawn "Mumble call"; python3 -c "
+from PIL import Image
+i = Image.open('/tmp/screen.png').convert('RGB'); n = sum(1 for x in range(0, i.width, 2) for y in range(0, i.height, 2) for r, g, b in [i.getpixel((x, y))] if g > 150 and r < 100 and b < 160); print('talking light:', n); assert n > 1000" && { lit=1; break; }
+    sleep 0.7
+done
+[ -n "$lit" ] || fail "nobody lights up while Mira talks"
+adb shell input keyevent HOME; sleep 25; alive "in a Mumble call in the background"
+[ "$(mic)" = 1 ] || fail "the microphone went off in the background"
+grep -q "dave left" /tmp/mira.log && fail "the call was lost in the background"
+adb shell dumpsys audio | grep -i "$(adb shell pidof $app | tr -d '\r')" | head -5 || true
+p=$(adb shell pidof $app | tr -d '\r'); a=$(adb shell cat /proc/$p/stat | awk '{print $14+$15}'); sleep 10; b=$(adb shell cat /proc/$p/stat | awk '{print $14+$15}')
+echo "CPU in a call in the background: $((b - a)) hundredths of a second in 10 s"
+adb shell am start -W -n $app/.MainActivity > /dev/null; sleep 3
+n=$(grep -c "mute 1 deaf 1" /tmp/mira.log); adb shell input tap $((540 + $(px 84))) $((bottom - $(px 40))); sleep 3; drawn "after the Mumble call"
+[ "$(mic)" = 0 ] || fail "the microphone stayed on after the call"
+[ "$(grep -c "mute 1 deaf 1" /tmp/mira.log)" -gt "$n" ] || fail "the server wasn't told that the call ended"
+echo "ok: a call on Mumble, also in the background"; alive "after the Mumble call"

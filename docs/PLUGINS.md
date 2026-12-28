@@ -83,7 +83,7 @@ cargo build --release --target wasm32-unknown-unknown
 - The app calls the plugin when something happens, one thing at a time, and the plugin asks for things through `host`. It has no clock, files or network of its own.
 - A plugin that adds a network runs once for each account, plus once on its own if it also sees messages.
 - Settings, and the fields of a sign-in form, are declared in `plugin.json`. The app draws them and passes the values along as text.
-- Everything that passes between the two is JSON, described in [`plugins/api`](../plugins/api/src/lib.rs). Other languages that compile to WebAssembly work too: export `rl_alloc` and `rl_run`, import `rusty_lobby.call` and `rusty_lobby.take`, and put `plugin.json` in a custom section called `rusty-lobby`. The [`plugin!`](../plugins/kit/src/lib.rs) macro shows how.
+- What passes between the two is JSON, apart from the data of connections and voice, which come as plain bytes. All of it is described in [`plugins/api`](../plugins/api/src/lib.rs). Other languages that compile to WebAssembly work too: export `rl_alloc` and `rl_run`, import `rusty_lobby.call` and `rusty_lobby.take`, and put `plugin.json` in a custom section called `rusty-lobby`. The [`plugin!`](../plugins/kit/src/lib.rs) macro shows how.
 
 ## Permissions
 
@@ -95,11 +95,13 @@ People see these before a plugin runs, in plain words. Anything else is refused.
 | `"connect": ["account"]` | Connecting to the server in the account's `server` field, and no other |
 | `"web": ["api.example.com", "*.example.net"]` | HTTPS requests and WebSockets to those servers |
 | `"web": ["account"]` | The same to the server the person enters, and those it names at the paths in `discover` |
+| `"udp": true` | Loose packets (UDP) to and from the servers in `connect`, for voice. Behind a proxy there are none |
+| `"voice": true` | Carrying calls: the person's voice while they're in one on this network, already filtered and encoded |
 | `"messages": true` | Seeing every message sent or received, on every network |
 | `"files": true` | Text files in a folder of its own |
 | `"notify": true` | Notifications |
 
-A plugin never gets the sign-ins of another plugin, and can't reach other files, the clipboard, the microphone or the screen. It doesn't learn the device's address on the network either: its connections are made by the app, through whatever proxy or VPN is set.
+A plugin never gets the sign-ins of another plugin, and can't reach other files, the clipboard or the screen, and the microphone only as described under `voice`. It doesn't learn the device's address on the network either: its connections are made by the app, through whatever proxy or VPN is set.
 
 `messages` together with `connect` or `web` means a plugin could pass on what it reads. The app says so when someone turns it on.
 
@@ -127,6 +129,23 @@ Put a `network` part in `plugin.json` with the sign-in form, what the network ca
 
 Message IDs have to sort by age. `rl_plugin_kit::message_id` makes them from the time.
 
+### Voice
+
+The app does the microphone, the noise filter, Opus, evening out the network's delays and the speakers. A plugin only moves packets, so it needs the `voice` permission and `"voice"` in `can`:
+
+1. Tell the app about channels of the kind `Voice`, and with `Ev::Voice` and `Ev::VoiceGone` who is in them. People's IDs have to be numbers.
+2. `Req::VoiceJoin`: join, tell the app with `Ev::Voice` that we're there, and answer `Answer::Voice` with the most bits a second the network takes.
+3. `said` gets each piece of the person's voice, 20 ms of Opus. Give what others say to `host::play`.
+4. `Req::VoiceUpdate` and `Req::VoiceLeave` say when to go quiet and when it's over. After a lost connection the app joins again by itself once the plugin says `Ev::Online`.
+
+`host::udp` opens a connection of loose packets. Always have another way for voice, because a proxy or a strict network stops those.
+
+### Servers that know people by certificate
+
+`host::connect_as_me` shows the server a certificate that belongs to this account. The app makes it, keeps it encrypted, and never gives it to the plugin. When a server's own certificate isn't vouched for by anyone, `untrusted` is called with its fingerprint. Send `Ev::Trust` and the app asks the person. If they agree, the fingerprint is in the account's `pin` field the next time the plugin starts.
+
+[`plugins/mumble`](../plugins/mumble/src/lib.rs) uses all of this.
+
 ### Networks with everything
 
 IRC gets by with the simple types. For roles, polls, stages, uploads and calls, set `"full": true` in `network` and use [`full`](../plugins/api/src/full.rs), the types the app itself works with:
@@ -141,4 +160,4 @@ IRC gets by with the simple types. For roles, polls, stages, uploads and calls, 
 
 ## Testing
 
-Off WebAssembly, `host` only records what was asked, so ordinary `cargo test` works. `host::test::said()`, `events()` and `written()` give back what the plugin did, and [`plugins/irc/src/tests.rs`](../plugins/irc/src/tests.rs) has examples. `tests/irc.sh` runs the compiled plugins in the app's sandbox against a real IRC server.
+Off WebAssembly, `host` only records what was asked, so ordinary `cargo test` works. `host::test::said()`, `events()` and `written()` give back what the plugin did, and [`plugins/irc/src/tests.rs`](../plugins/irc/src/tests.rs) has examples. `tests/irc.sh` and `tests/mumble.sh` run the compiled plugins in the app's sandbox against real servers.

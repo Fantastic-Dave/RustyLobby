@@ -97,7 +97,7 @@ pub mod host {
     pub fn offset(time: i64) -> i64 { call(&Op::Offset { time }).as_i64().unwrap_or_default() }
     pub fn random(bytes: u32) -> Vec<u8> { decode(call(&Op::Random { bytes }).as_str().unwrap_or_default()) }
 
-    pub(crate) fn decode(s: &str) -> Vec<u8> { B64.decode(s).unwrap_or_default() }
+    pub fn decode(s: &str) -> Vec<u8> { B64.decode(s).unwrap_or_default() }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub mod test {

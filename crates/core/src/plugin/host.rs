@@ -175,7 +175,7 @@ fn life(s: &Setup, account: &mut Option<Values>, rx: &Receiver<Wake>) -> Result<
 /// Kept with an account's sign-in, but not for the plugin.
 const IDENTITY: &str = "_identity";
 fn hidden(field: &str) -> bool { field.starts_with('_') }
-fn shown(mut v: Values) -> Values { v.retain(|k, _| !hidden(k)); v }
+pub(super) fn shown(mut v: Values) -> Values { v.retain(|k, _| !hidden(k)); v }
 
 fn memory(c: &Caller<'_, Host>) -> Result<wasmi::Memory, Error> {
     match c.get_export("memory") { Some(wasmi::Extern::Memory(m)) => Ok(m), _ => Err(Error::new("it has no memory")) }
