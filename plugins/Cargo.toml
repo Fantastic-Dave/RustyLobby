@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["api", "kit", "irc", "logger", "fluxer", "stoat"]
+members = ["api", "kit", "irc", "mumble", "logger", "fluxer", "stoat"]
 
 [profile.release]
 opt-level = "s"

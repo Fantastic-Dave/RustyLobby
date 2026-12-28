@@ -16,6 +16,10 @@ pub trait Plugin {
     fn opened(&mut self, _conn: u32) {}
     fn data(&mut self, _conn: u32, _data: Vec<u8>) {}
     fn closed(&mut self, _conn: u32, _why: String) {}
+    /// Closed because nobody vouches for the server's certificate, or it isn't the one that was asked for.
+    fn untrusted(&mut self, conn: u32, why: String, _fingerprint: String) { self.closed(conn, why) }
+    /// Something the person said, during a call. `at` counts in steps of 10 ms.
+    fn said(&mut self, _at: u32, _last: bool, _opus: &[u8]) {}
     /// Return `None` to answer later with [`host::answer`].
     fn ask(&mut self, _id: u64, _req: Req) -> Option<Result<Answer, String>> { Some(Err("This plugin can't do that".into())) }
     fn seen(&mut self, _what: Seen) {}
@@ -28,23 +32,31 @@ pub mod host {
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
 
     #[cfg(target_arch = "wasm32")]
+    #[link(wasm_import_module = "rusty_lobby")]
+    extern "C" {
+        /// Gives the length of the reply, which waits until `take` copies it.
+        #[link_name = "call"]
+        fn ask(ptr: *const u8, len: usize) -> usize;
+        fn take(ptr: *mut u8);
+    }
+
+    #[cfg(target_arch = "wasm32")]
     fn call(op: &Op) -> serde_json::Value {
-        #[link(wasm_import_module = "rusty_lobby")]
-        extern "C" {
-            /// Gives the length of the reply, which waits until `take` copies it.
-            fn call(ptr: *const u8, len: usize) -> usize;
-            fn take(ptr: *mut u8);
-        }
         let q = serde_json::to_vec(op).unwrap_or_default();
         // SAFETY: the app reads `q` before returning, and writes exactly the length it gave.
         unsafe {
-            let n = call(q.as_ptr(), q.len());
+            let n = ask(q.as_ptr(), q.len());
             if n == 0 { return serde_json::Value::Null }
             let mut out = vec![0u8; n];
             take(out.as_mut_ptr());
             serde_json::from_slice(&out).unwrap_or_default()
         }
     }
+    /// Starts with one of the `RAW_` numbers instead of JSON.
+    #[cfg(target_arch = "wasm32")]
+    fn raw(b: &[u8]) { unsafe { ask(b.as_ptr(), b.len()); } }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn raw(b: &[u8]) { test::raw(b) }
 
     /// Outside the app, tests see what a plugin asked for.
     #[cfg(not(target_arch = "wasm32"))]
@@ -53,8 +65,14 @@ pub mod host {
     pub fn answer(id: u64, r: Result<Answer, String>) { let (ok, err) = match r { Ok(a) => (Some(a), None), Err(e) => (None, Some(e)) }; call(&Op::Answer { id, ok, err }); }
     pub fn tell(events: Vec<Ev>) { if !events.is_empty() { call(&Op::Tell { events }); } }
     pub fn timer(id: u32, ms: u64) { call(&Op::Timer { id, ms }); }
-    pub fn connect(conn: u32, host: &str, port: u16, tls: bool, pin: &str) { call(&Op::Connect { conn, host: host.into(), port, tls, pin: pin.into() }); }
-    pub fn write(conn: u32, data: &[u8]) { call(&Op::Write { conn, data: B64.encode(data) }); }
+    pub fn connect(conn: u32, host: &str, port: u16, tls: bool, pin: &str) { call(&Op::Connect { conn, host: host.into(), port, tls, pin: pin.into(), identity: false }); }
+    /// The same over TLS, and the server is shown a certificate that is this account's own.
+    pub fn connect_as_me(conn: u32, host: &str, port: u16, pin: &str) { call(&Op::Connect { conn, host: host.into(), port, tls: true, pin: pin.into(), identity: true }); }
+    /// Loose packets, which come as `data` one at a time. Needs the `udp` permission.
+    pub fn udp(conn: u32, host: &str, port: u16) { call(&Op::Udp { conn, host: host.into(), port }); }
+    /// Something `who` said, for the speakers. Their user ID is that number.
+    pub fn play(who: u32, at: u32, last: bool, opus: &[u8]) { let mut b = Vec::with_capacity(opus.len() + 10); b.push(RAW_VOICE); b.extend(who.to_le_bytes()); b.extend(at.to_le_bytes()); b.push(last as u8); b.extend(opus); raw(&b) }
+    pub fn write(conn: u32, data: &[u8]) { let mut b = Vec::with_capacity(data.len() + 5); b.push(RAW_WRITE); b.extend(conn.to_le_bytes()); b.extend(data); raw(&b) }
     pub fn write_text(conn: u32, text: &str) { call(&Op::WriteText { conn, text: text.into() }); }
     /// Easier through [`crate::web`].
     pub fn http(id: u32, method: &str, url: &str, headers: &[(String, String)], body: Option<Body>) { call(&Op::Http { id, method: method.into(), url: url.into(), headers: headers.to_vec(), body }); }
@@ -87,6 +105,7 @@ pub mod host {
         use std::cell::RefCell;
         thread_local! {
             static SAID: RefCell<Vec<Op>> = const { RefCell::new(vec![]) };
+            static PLAYED: RefCell<Vec<(u32, u32, bool, Vec<u8>)>> = const { RefCell::new(vec![]) };
             static CLOCK: RefCell<i64> = const { RefCell::new(1_700_000_000_000) };
             static KEPT: RefCell<Values> = const { RefCell::new(Values::new()) };
             static FILES: RefCell<Values> = const { RefCell::new(Values::new()) };
@@ -109,6 +128,17 @@ pub mod host {
             SAID.with_borrow_mut(|s| s.push(serde_json::from_str(&j).unwrap()));
             serde_json::Value::Null
         }
+        /// Writes are kept as the JSON kind, and what was played on its own.
+        pub(super) fn raw(b: &[u8]) {
+            let n = u32::from_le_bytes([b[1], b[2], b[3], b[4]]);
+            match b[0] {
+                RAW_WRITE => SAID.with_borrow_mut(|s| s.push(Op::Write { conn: n, data: B64.encode(&b[5..]) })),
+                RAW_VOICE => PLAYED.with_borrow_mut(|p| p.push((n, u32::from_le_bytes([b[5], b[6], b[7], b[8]]), b[9] == 1, b[10..].to_vec()))),
+                _ => panic!("{b:?}"),
+            }
+        }
+        /// Who, when, whether they stopped, and the sound.
+        pub fn played() -> Vec<(u32, u32, bool, Vec<u8>)> { PLAYED.with_borrow_mut(std::mem::take) }
         /// Everything asked for since the last time.
         pub fn said() -> Vec<Op> { SAID.with_borrow_mut(std::mem::take) }
         pub fn events() -> Vec<Ev> { said().into_iter().flat_map(|o| if let Op::Tell { events } = o { events } else { vec![] }).collect() }
@@ -178,7 +208,15 @@ mod tests {
 
 #[doc(hidden)]
 pub fn run<P: Plugin>(slot: &mut Option<P>, raw: &[u8]) {
-    if raw.first().is_some_and(|b| *b < b' ') { web::raw(raw); return web::turn() }
+    if raw.first().is_some_and(|b| *b < b' ') {
+        let four = |at: usize| raw.get(at..at + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]));
+        match (raw[0], four(1), four(5), slot) {
+            (RAW_DATA, Some(conn), _, Some(p)) if !web::ours(conn) => p.data(conn, raw[5..].to_vec()),
+            (RAW_VOICE, _, Some(at), Some(p)) if raw.len() >= 10 => p.said(at, raw[9] == 1, &raw[10..]),
+            _ => web::raw(raw),
+        }
+        return web::turn()
+    }
     act(slot, raw);
     web::turn()
 }
@@ -193,8 +231,7 @@ fn act<P: Plugin>(slot: &mut Option<P>, raw: &[u8]) {
         In::Settings { settings } => p.settings(settings),
         In::Timer { id } => p.timer(id),
         In::Opened { conn } => p.opened(conn),
-        In::Data { conn, data } => p.data(conn, host::decode(&data)),
-        In::Closed { conn, why } => p.closed(conn, why),
+        In::Closed { conn, why, cert } => if cert.is_empty() { p.closed(conn, why) } else { p.untrusted(conn, why, cert) },
         In::Ask { id, req } => if let Some(r) = p.ask(id, req) { host::answer(id, r) },
         In::Seen { what } => p.seen(*what),
         In::Stop { reason } => p.stop(&reason),

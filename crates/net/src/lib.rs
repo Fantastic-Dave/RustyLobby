@@ -123,7 +123,7 @@ pub async fn connect(host: &str, port: u16, tag: &str) -> io::Result<Stream> {
 
 async fn open(r: &Route, host: &str, port: u16, tag: &str) -> io::Result<Stream> {
     let host = host.trim_matches(['[', ']']);
-    let direct = (r.local_direct && is_local(host)) || r.skip.iter().any(|s| { let s = s.trim_start_matches(['*', '.']); host == s || (!s.is_empty() && host.ends_with(s) && host[..host.len() - s.len()].ends_with('.')) });
+    let direct = goes_direct(r, host);
     let onion = host.to_ascii_lowercase().ends_with(".onion");
     let Some(p) = r.proxy.as_ref().filter(|_| !direct) else {
         // Asking a normal name server about an .onion address would tell it what we're after.
@@ -150,6 +150,38 @@ async fn dial(r: &Route, host: &str, port: u16) -> io::Result<TcpStream> {
     };
     dial_ips(&ips, port, face.as_ref()).await
 }
+
+/// A connection of loose packets (UDP) to one server, for voice. Proxies can't carry these, so behind one
+/// there are none unless the person lets calls go around it.
+pub async fn udp(host: &str, port: u16) -> io::Result<tokio::net::UdpSocket> {
+    let r = route();
+    let host = host.trim_matches(['[', ']']);
+    if r.proxy.is_some() && !goes_direct(&r, host) && !r.calls_outside { return Err(err("a proxy is in use")) }
+    if host.to_ascii_lowercase().ends_with(".onion") { return Err(err("Tor doesn't carry it")) }
+    let face = Some(r.interface.as_str()).filter(|i| !i.is_empty() && !is_loopback(host)).map(faces::find).transpose()?;
+    let ips = match host.parse::<IpAddr>() {
+        Ok(ip) => vec![ip],
+        Err(_) if is_loopback(host) => vec![IpAddr::from([127, 0, 0, 1])],
+        Err(_) => dns::look_up(&r, host).await?,
+    };
+    let mut last = err("the address wasn't found");
+    for ip in ips {
+        let to = SocketAddr::new(ip, port);
+        let go = || -> io::Result<tokio::net::UdpSocket> {
+            let s = socket2::Socket::new(socket2::Domain::for_address(to), socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+            s.set_nonblocking(true)?;
+            if let Some(f) = &face { faces::bind(&s, f, to.is_ipv6())? }
+            // Only this server's answers get through after this.
+            s.connect(&to.into())?;
+            tokio::net::UdpSocket::from_std(s.into())
+        };
+        match go() { Ok(s) => return Ok(s), Err(e) => last = e }
+    }
+    Err(last)
+}
+
+/// Whether a server is left out of the proxy.
+fn goes_direct(r: &Route, host: &str) -> bool { (r.local_direct && is_local(host)) || r.skip.iter().any(|s| { let s = s.trim_start_matches(['*', '.']); host == s || (!s.is_empty() && host.ends_with(s) && host[..host.len() - s.len()].ends_with('.')) }) }
 
 /// Tries each address, starting the next when one is slow, so a broken IPv6 doesn't hold things up.
 pub(crate) async fn dial_ips(ips: &[IpAddr], port: u16, face: Option<&Interface>) -> io::Result<TcpStream> {

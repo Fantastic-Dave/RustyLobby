@@ -60,6 +60,8 @@ fn check(m: &Manifest) -> Result<(), String> {
     if let Some(n) = &m.network {
         if !(1..=2).contains(&n.tag.chars().count()) || !shown(&n.about, 400) { return Err("The plugin's network needs a tag of one or two letters".into()) }
         if m.permissions.connect.iter().any(|c| c == "account") && !n.fields.iter().any(|f| f.id == "server") { return Err("The plugin's network has no server field".into()) }
+        if !n.full && !m.permissions.voice && n.can.contains(&super::api::Can::Voice) { return Err("The plugin's network has voice, but it doesn't ask for the permission".into()) }
+        if n.fields.iter().any(|f| f.id.starts_with('_')) { return Err("The plugin uses a name the app keeps for itself".into()) }
         fields.extend(&n.fields);
     }
     fields.extend(m.menus.iter().flat_map(|x| &x.form));

@@ -1,0 +1,13 @@
+[package]
+name = "mumble"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Mumble voice servers for Rusty Lobby"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rl-plugin-kit = { path = "../kit" }
+aes = { version = "0.8", default-features = false }

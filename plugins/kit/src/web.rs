@@ -11,6 +11,7 @@ type Task = Pin<Box<dyn Future<Output = ()>>>;
 
 /// From here on up, numbers belong to this module. A plugin's own timers and connections stay below.
 const OURS: u32 = 1 << 30;
+pub(crate) fn ours(conn: u32) -> bool { conn >= OURS }
 
 thread_local! {
     static TASKS: RefCell<Vec<Task>> = const { RefCell::new(vec![]) };
@@ -60,7 +61,7 @@ pub fn takes(i: &In) -> bool {
     match i {
         In::Timer { id } if *id >= OURS => TIMERS.with_borrow_mut(|t| if let Some(x) = t.get_mut(id) { *x = true }),
         In::Opened { conn } if *conn >= OURS => live(*conn, Live::Open),
-        In::Closed { conn, why } if *conn >= OURS => live(*conn, Live::Closed(why.clone())),
+        In::Closed { conn, why, .. } if *conn >= OURS => live(*conn, Live::Closed(why.clone())),
         In::Solved { id, answer } => SOLVED.with_borrow_mut(|s| if let Some(x) = s.get_mut(id) { *x = Some(answer.clone()) }),
         _ => return false,
     }

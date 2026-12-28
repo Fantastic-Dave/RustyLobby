@@ -9,7 +9,7 @@ mod session;
 
 pub use package::{hash, manifest};
 pub use rl_plugin_api as api;
-pub use session::{message, Session};
+pub use session::{message, Hear, Session};
 
 use api::{Manifest, Network, Values};
 use files::Folder;
@@ -100,6 +100,7 @@ pub fn explain(m: &Manifest) -> Vec<(String, bool)> {
     if !web.is_empty() { v.push((format!("Connect to {}", web.join(", ")), p.messages)) }
     if p.connect.iter().any(|c| c == "account") { v.push(("Connect to the server you enter when you sign in to it, and no other".into(), false)) }
     if !hosts.is_empty() { v.push((format!("Connect to {}", hosts.join(", ")), p.messages)) }
+    if p.voice { v.push(("Carry your voice: it gets what your microphone hears while you're in a call on its network, and never outside one".into(), false)) }
     if p.files { v.push(("Keep files in a folder of its own".into(), false)) }
     if p.notify { v.push(("Show notifications".into(), false)) }
     if v.is_empty() { v.push(("Nothing outside itself".into(), false)) }

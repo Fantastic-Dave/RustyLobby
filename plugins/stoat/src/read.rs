@@ -470,7 +470,7 @@ impl Mirror {
                 let ringing = v["ended"] != true && v["initiator_id"] != self.me;
                 vec![Event::Ring { channel: s(&v["channel_id"]), from: s(&v["initiator_id"]), ringing }]
             }
-            "UserMoveVoiceChannel" => vec![Event::VoiceGrant(VoiceGrant { channel: s(&v["to"]), url: s(&v["node"]), token: s(&v["token"]), connection: None, e2ee_key: None, direct: None, max_pixels: 0 })],
+            "UserMoveVoiceChannel" => vec![Event::VoiceGrant(VoiceGrant { channel: s(&v["to"]), url: s(&v["node"]), token: s(&v["token"]), packets: None, connection: None, e2ee_key: None, direct: None, max_pixels: 0 })],
             _ => vec![],
         }
     }

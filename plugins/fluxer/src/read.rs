@@ -74,6 +74,7 @@ impl Parse {
         };
         let id = s(&v["id"]);
         Channel {
+            depth: 0,
             icon: self.img("icons", &id, &v["icon"], 160),
             id,
             server: os(&v["guild_id"]),
@@ -354,10 +355,10 @@ impl Parse {
             "TYPING_START" => vec![Event::Typing { channel: chan(), user: s(&v["user_id"]), on: true }],
             "VOICE_STATE_UPDATE" => vec![Event::Voice { state: self.voice(v), joined: v["channel_id"].is_string() }],
             "VOICE_SIGNAL" => vec![Event::VoiceSignal { from: s(&v["from"]), user: s(&v["user_id"]), data: v["data"].clone() }],
-            "VOICE_SERVER_UPDATE" if v["p2p"] == true => vec![Event::VoiceGrant(VoiceGrant { channel: chan(), url: String::new(), token: String::new(), connection: os(&v["connection_id"]), e2ee_key: None, max_pixels: 0,
+            "VOICE_SERVER_UPDATE" if v["p2p"] == true => vec![Event::VoiceGrant(VoiceGrant { packets: None, channel: chan(), url: String::new(), token: String::new(), connection: os(&v["connection_id"]), e2ee_key: None, max_pixels: 0,
                 direct: Some(arr(&v["ice_servers"]).iter().flat_map(|i| arr(&i["urls"])).map(s).filter(|u| u.starts_with("stun:")).collect()) })],
             "VOICE_SERVER_UPDATE" => match (os(&v["token"]), os(&v["endpoint"])) {
-                (Some(token), Some(url)) => vec![Event::VoiceGrant(VoiceGrant { channel: chan(), url, token, connection: os(&v["connection_id"]), e2ee_key: os(&v["e2ee_key"]), direct: None, max_pixels: 0 })],
+                (Some(token), Some(url)) => vec![Event::VoiceGrant(VoiceGrant { packets: None, channel: chan(), url, token, connection: os(&v["connection_id"]), e2ee_key: os(&v["e2ee_key"]), direct: None, max_pixels: 0 })],
                 _ => vec![Event::VoiceRefused("Fluxer's answer for this call couldn't be read".into())],
             },
             "CALL_CREATE" | "CALL_UPDATE" => {

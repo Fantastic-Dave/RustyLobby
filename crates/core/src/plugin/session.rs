@@ -6,6 +6,9 @@ use crate::{model, ApiError, Event, Result};
 use std::{collections::HashMap, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, mpsc::Sender, Arc, Mutex}, time::Duration};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
+/// Something someone said: who, when in steps of 10 ms, whether they stop after it, and the sound.
+pub type Hear = Box<dyn Fn(u32, u32, bool, &[u8]) + Send + Sync>;
+
 type Waiting = HashMap<u64, oneshot::Sender<std::result::Result<Answer, String>>>;
 
 pub struct Inner {
@@ -16,9 +19,14 @@ pub struct Inner {
     /// Waiting to be sent. The plugin only gets their names.
     pub files: Mutex<HashMap<u32, crate::FilePart>>,
     done: Arc<AtomicBool>,
+    /// Set during a call. Outside one, nothing a plugin sends can be heard.
+    hear: Mutex<Option<Hear>>,
+    /// Pieces of our own voice the plugin hasn't got to yet.
+    said: Arc<tokio::sync::Semaphore>,
 }
 
 impl Inner {
+    pub fn heard(&self, who: u32, at: u32, last: bool, opus: &[u8]) { if let Some(h) = &*self.hear.lock().unwrap() { h(who, at, last, opus) } }
     pub fn tell(&self, i: In) { let _ = self.wake.lock().unwrap().send(Wake::Tell(i)); }
     pub fn stop(&self, reason: &str) { self.tell(In::Stop { reason: reason.into() }) }
     pub fn ended(&self) -> bool { self.done.load(Ordering::Acquire) }
@@ -39,7 +47,7 @@ impl Session {
         let plugin = super::get(id).ok_or_else(|| ApiError::local("This account's plugin is turned off. Turn it on in Settings, Plugins."))?;
         let (wake, rx) = std::sync::mpsc::channel();
         let done = Arc::new(AtomicBool::new(false));
-        let inner = Arc::new(Inner { plugin: plugin.clone(), wake: Mutex::new(wake.clone()), waiting: Mutex::default(), next: AtomicU64::new(1), files: Mutex::default(), done: done.clone() });
+        let inner = Arc::new(Inner { plugin: plugin.clone(), wake: Mutex::new(wake.clone()), waiting: Mutex::default(), next: AtomicU64::new(1), files: Mutex::default(), done: done.clone(), hear: Mutex::default(), said: Arc::new(tokio::sync::Semaphore::new(50)) });
         plugin.running.lock().unwrap().push(Arc::downgrade(&inner));
         let s = Setup { plugin, session: Arc::downgrade(&inner), account, events, wake };
         crate::runtime();
@@ -66,6 +74,22 @@ impl Session {
         }).collect()
     }
     pub fn drop_files(&self, l: &[u32]) { self.0.0.files.lock().unwrap().retain(|k, _| !l.contains(k)) }
+
+    /// Where what others say goes, during a call.
+    pub fn hear(&self, h: Option<Hear>) { *self.0.0.hear.lock().unwrap() = h }
+    /// A piece of our own voice. Dropped when the plugin has fallen a second behind.
+    pub fn say(&self, at: u32, last: bool, opus: &[u8]) {
+        let i = &self.0.0;
+        if !i.plugin.manifest.permissions.voice || i.ended() { return }
+        let Ok(place) = i.said.clone().try_acquire_owned() else { return };
+        let mut b = Vec::with_capacity(opus.len() + 10);
+        b.push(RAW_VOICE);
+        b.extend(0u32.to_le_bytes());
+        b.extend(at.to_le_bytes());
+        b.push(last as u8);
+        b.extend(opus);
+        let _ = i.wake.lock().unwrap().send(Wake::Said(b, place));
+    }
 
     pub async fn call(&self, call: full::Call) -> Result<full::Outcome> {
         match self.ask(Req::Full { call }).await? { Answer::Full { reply } => Ok(*reply), _ => Ok(full::Outcome::Done) }
@@ -138,7 +162,8 @@ impl Translate {
             Ev::ServerGone { id } => vec![Event::ServerGone(id)],
             Ev::Channel { channel: c } => vec![Event::Channel(model::Channel {
                 id: c.id, server: c.server, name: c.name, topic: c.topic, parent: c.parent, position: c.position, recipients: c.people,
-                kind: match c.kind { ChannelKind::Text => model::ChannelKind::Text, ChannelKind::Dm => model::ChannelKind::Dm, ChannelKind::Group => model::ChannelKind::Group, ChannelKind::Category => model::ChannelKind::Category },
+                kind: match c.kind { ChannelKind::Text => model::ChannelKind::Text, ChannelKind::Dm => model::ChannelKind::Dm, ChannelKind::Group => model::ChannelKind::Group, ChannelKind::Category => model::ChannelKind::Category, ChannelKind::Voice => model::ChannelKind::Voice },
+                depth: c.depth.min(8),
                 ..Default::default()
             })],
             Ev::ChannelGone { id } => vec![Event::ChannelGone(id)],
@@ -158,6 +183,9 @@ impl Translate {
             Ev::Typing { channel, user, on } => vec![Event::Typing { channel, user, on }],
             Ev::Read { channel, id } => vec![Event::Read { channel, last: id, mentions: 0 }],
             Ev::World { world } => { self.me = Some(world.me.clone()); vec![Event::Reset(Box::new(world.state()))] }
+            Ev::Voice { user, channel, mute, deaf } => vec![Event::Voice { state: model::VoiceState { user, channel, mute, deaf, ..Default::default() }, joined: true }],
+            Ev::VoiceGone { user } => vec![Event::Voice { state: model::VoiceState { user, ..Default::default() }, joined: false }],
+            Ev::Trust { fingerprint, changed } => if fingerprint.len() == 64 && fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) { vec![Event::Trust { fingerprint, changed }] } else { vec![] },
             // The app's own business.
             Ev::Full { event } => if matches!(*event, Event::Reset(_) | Event::Account(_) | Event::Show(_) | Event::Notify { .. }) { vec![] } else { vec![*event] },
             Ev::Can { can } => vec![Event::Can(can)],

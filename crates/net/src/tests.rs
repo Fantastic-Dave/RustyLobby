@@ -229,3 +229,84 @@ fn home_addresses() {
     for h in ["localhost", "192.168.1.5", "10.0.0.1", "nas.local", "[::1]", "fe80::1", "fd00::1"] { assert!(is_local(h), "{h}") }
     for h in ["example.com", "8.8.8.8", "172.32.0.1", "2606:4700::1", "local.example.com"] { assert!(!is_local(h), "{h}") }
 }
+
+#[tokio::test]
+async fn certificates_are_named_when_refused_and_ours_is_shown() {
+    use tokio_rustls::{rustls, TlsAcceptor};
+    #[allow(deprecated)]
+    let p = Arc::new(rustls::crypto::ring::default_provider());
+    let kp = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec!["voice.example".into()]).unwrap().self_signed(&kp).unwrap();
+    let print = tls::fingerprint(cert.der());
+    // Asks for a certificate and takes any, as Mumble servers do.
+    #[derive(Debug)]
+    struct Any(Arc<rustls::crypto::CryptoProvider>);
+    impl rustls::server::danger::ClientCertVerifier for Any {
+        fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] { &[] }
+        fn client_auth_mandatory(&self) -> bool { false }
+        fn verify_client_cert(&self, _: &rustls_pki_types::CertificateDer<'_>, _: &[rustls_pki_types::CertificateDer<'_>], _: rustls_pki_types::UnixTime) -> Result<rustls::server::danger::ClientCertVerified, rustls::Error> { Ok(rustls::server::danger::ClientCertVerified::assertion()) }
+        fn verify_tls12_signature(&self, m: &[u8], c: &rustls_pki_types::CertificateDer<'_>, d: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> { rustls::crypto::verify_tls12_signature(m, c, d, &self.0.signature_verification_algorithms) }
+        fn verify_tls13_signature(&self, m: &[u8], c: &rustls_pki_types::CertificateDer<'_>, d: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> { rustls::crypto::verify_tls13_signature(m, c, d, &self.0.signature_verification_algorithms) }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> { self.0.signature_verification_algorithms.supported_schemes() }
+    }
+    let conf = rustls::ServerConfig::builder_with_provider(p.clone()).with_safe_default_protocol_versions().unwrap().with_client_cert_verifier(Arc::new(Any(p.clone()))).with_single_cert(vec![cert.der().clone()], rustls_pki_types::PrivatePkcs8KeyDer::from(kp.serialize_der()).into()).unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(conf));
+    let go = |pin: Option<String>, me: Option<tls::Identity>| {
+        let acceptor = acceptor.clone();
+        async move {
+            let (a, b) = tokio::io::duplex(64 << 10);
+            let server = tokio::spawn(async move { let s = acceptor.accept(b).await.ok()?; Some(s.get_ref().1.peer_certificates().map(|c| tls::fingerprint(&c[0]))) });
+            let r = tls::open(Box::new(a), "voice.example", pin.as_deref(), me.as_ref()).await;
+            // Held open until the server is done with it.
+            let seen = if r.is_ok() { server.await.unwrap() } else { None };
+            (r.map(drop), seen)
+        }
+    };
+    let (r, _) = go(None, None).await;
+    let r = r.err().unwrap();
+    assert_eq!(r.fingerprint, print);
+    assert!(r.why.contains("vouches"), "{}", r.why);
+    let (r, _) = go(Some("ab".repeat(32)), None).await;
+    let r = r.err().unwrap();
+    assert!(r.fingerprint == print && r.why.contains("changed"));
+    // Kept as text and read again, it's still the same one.
+    let me = tls::Identity::new().unwrap();
+    let again = tls::Identity::read(&me.write()).unwrap();
+    let (r, first) = go(Some(print.clone()), Some(me)).await;
+    assert!(r.is_ok());
+    let (r, second) = go(Some(print), Some(again)).await;
+    assert!(r.is_ok() && first.as_ref().is_some_and(|f| f.is_some()) && first == second);
+    assert!(tls::Identity::read("nonsense").is_none());
+}
+
+#[tokio::test]
+async fn loose_packets_obey_the_proxy_and_the_interface() {
+    let _t = TURN.lock().await;
+    let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let at = server.local_addr().unwrap().port();
+    let mut b = [0; 9];
+    for (kind, ..) in Kind::ALL {
+        set_route(via(kind, 1, "", ""));
+        assert!(udp("127.0.0.1", at).await.is_err(), "{kind:?}");
+    }
+    set_route(Route { interface: "wg-gone".into(), ..Default::default() });
+    assert!(udp("192.0.2.1", at).await.unwrap_err().to_string().contains("isn't connected"));
+    set_route(Route { calls_outside: true, ..via(Kind::Tor, 1, "", "") });
+    let c = udp("127.0.0.1", at).await.unwrap();
+    c.send(b"hello").await.unwrap();
+    let (n, from) = server.recv_from(&mut b).await.unwrap();
+    assert_eq!(&b[..n], b"hello");
+    server.send_to(b"hi", from).await.unwrap();
+    assert_eq!(c.recv(&mut b).await.unwrap(), 2);
+    // Someone else can't slip anything in.
+    let other = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let _ = other.send_to(b"evil", from).await;
+    assert!(tokio::time::timeout(Duration::from_millis(200), c.recv(&mut b)).await.is_err());
+    set_route(Route::default());
+    if let Some(f) = interfaces().into_iter().find(|f| f.ips.iter().any(|i| i.is_ipv4())) {
+        let ip = *f.ips.iter().find(|i| i.is_ipv4()).unwrap();
+        set_route(Route { interface: f.name.clone(), ..Default::default() });
+        assert_eq!(udp("192.0.2.1", at).await.unwrap().local_addr().unwrap().ip(), ip);
+        set_route(Route::default());
+    }
+}

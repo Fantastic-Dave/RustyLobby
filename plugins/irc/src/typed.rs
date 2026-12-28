@@ -40,7 +40,7 @@ impl Irc {
                 self.send(format!("@+draft/{}={};+draft/reply={} TAGMSG {n}", if on { "react" } else { "unreact" }, wire::escape(&emoji), wire::escape(&m)));
                 ok()
             }
-            Req::Full { .. } => err("IRC can't do that"),
+            Req::VoiceJoin { .. } | Req::VoiceUpdate { .. } | Req::VoiceLeave | Req::Full { .. } => err("IRC can't do that"),
             Req::Edit { .. } => err("IRC messages can't be edited"),
             Req::Dm { user } => { let n = self.nick_of(&user); if n.is_empty() { return err("That person isn't here any more") } Some(Ok(Answer::Open { channel: self.dm(&n) })) }
             Req::CloseChannel { channel } => {

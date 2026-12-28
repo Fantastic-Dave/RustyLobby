@@ -199,13 +199,23 @@ impl Client {
 
     /// The grant comes as an event, or right here. `ring` is who to call in a private channel.
     pub async fn voice_join(&self, server: Option<&str>, channel: &str, ring: &[Id], mute: bool, deaf: bool, direct: bool) -> Result<Option<VoiceGrant>> {
+        if !self.full() {
+            return match self.ask(Req::VoiceJoin { channel: channel.into(), mute, deaf }).await? { Answer::Voice { bitrate } => Ok(Some(VoiceGrant { channel: channel.into(), packets: Some(bitrate), ..Default::default() })), _ => odd() }
+        }
         Ok(match self.call(Call::VoiceJoin { server: server.map(Into::into), channel: channel.into(), ring: ring.into(), mute, deaf, direct }).await? { Outcome::Grant { grant } => Some(grant), _ => None })
     }
     /// Something that needs no answer.
     fn mention(&self, c: Call) { if self.full() { let s = self.0.clone(); runtime().spawn(async move { let _ = s.call(c).await; }); } }
-    pub fn voice_update(&self, mute: bool, deaf: bool, video: bool, stream: bool) { self.mention(Call::VoiceUpdate { mute, deaf, video, stream }) }
+    pub fn voice_update(&self, mute: bool, deaf: bool, video: bool, stream: bool) {
+        if !self.full() { return self.tell(Req::VoiceUpdate { mute, deaf }) }
+        self.mention(Call::VoiceUpdate { mute, deaf, video, stream })
+    }
+    fn tell(&self, r: Req) { let s = self.0.clone(); runtime().spawn(async move { let _ = s.ask(r).await; }); }
+    /// The sound of a call whose plugin carries it: where what others say goes, and what we say.
+    pub fn hear(&self, h: Option<plugin::Hear>) { self.0.hear(h) }
+    pub fn say(&self, at: u32, last: bool, opus: &[u8]) { self.0.say(at, last, opus) }
     pub fn voice_signal(&self, to: &str, data: Value) { self.mention(Call::VoiceSignal { to: to.into(), data }) }
-    pub fn voice_leave(&self) { self.mention(Call::VoiceLeave) }
+    pub fn voice_leave(&self) { if !self.full() { self.0.hear(None); return self.tell(Req::VoiceLeave) } self.mention(Call::VoiceLeave) }
     pub async fn stage(&self, server: &str, channel: &str, user: Option<&str>, change: StageChange) -> Result<()> { self.run(Call::Stage { server: server.into(), channel: channel.into(), user: user.map(Into::into), change }).await }
     pub async fn decline_call(&self, channel: &str, me: &str) -> Result<()> { self.run(Call::DeclineCall { channel: channel.into(), me: me.into() }).await }
     /// Other networks end when their connection does.

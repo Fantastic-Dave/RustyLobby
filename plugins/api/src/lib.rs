@@ -42,6 +42,10 @@ pub struct Permissions {
     /// Servers it may ask for things over HTTPS, such as `api.example.com` or `*.example.com`, or
     /// `account` for the one the person enters and those it names in turn.
     pub web: Vec<String>,
+    /// Loose packets (UDP) to and from the servers in `connect`.
+    pub udp: bool,
+    /// Carries voice: gets the microphone while the person is in a call on its network, already encoded.
+    pub voice: bool,
     /// Keeps files in a folder of its own.
     pub files: bool,
     pub notify: bool,
@@ -85,8 +89,10 @@ pub struct Network {
 #[serde(rename_all = "snake_case")]
 pub enum Can {
     Reply, React, Edit, Delete, Typing, Search, Dm, Topic, Kick, Ban, Block, Friend, Profile, Status, Nick, Join, Leave, LeaveChannel,
+    /// On a network that isn't full this needs the `voice` permission, see [`Req::VoiceJoin`].
+    Voice,
     // These need a full network.
-    Files, Voice, Stage, Poll, Thread, Save, Console,
+    Files, Stage, Poll, Thread, Save, Console,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -168,6 +174,12 @@ pub const RAW_DATA: u8 = 1;
 /// Two more bytes hold the status, and the rest is the answer. Status 0 means it never got there, and
 /// the rest says why.
 pub const RAW_HTTP: u8 = 2;
+/// Something said, the plugin's to pass on or from it for the speakers. Who as four bytes, which is the
+/// user's ID as a number and 0 for ourselves; when as four bytes, in steps of 10 ms; a byte that is 1 when
+/// they stop talking after it; then Opus.
+pub const RAW_VOICE: u8 = 3;
+/// From a plugin only: a connection as four bytes, then what to write to it.
+pub const RAW_WRITE: u8 = 4;
 
 // ---------------------------------------------------------------- the world
 
@@ -193,7 +205,7 @@ pub struct Server { pub id: String, pub name: String, pub about: String }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ChannelKind { #[default] Text, Dm, Group, Category }
+pub enum ChannelKind { #[default] Text, Dm, Group, Category, /** People can talk in it, and write. */ Voice }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -205,6 +217,8 @@ pub struct Channel {
     pub topic: String,
     pub parent: Option<String>,
     pub position: i64,
+    /// How far in it's drawn, on networks with channels inside channels.
+    pub depth: u8,
     /// Who a private channel is with.
     pub people: Vec<String>,
 }
@@ -268,9 +282,8 @@ pub enum In {
     /// A timer set with [`Op::Timer`] ran out.
     Timer { id: u32 },
     Opened { conn: u32 },
-    /// Base64, because networks don't promise to send text.
-    Data { conn: u32, data: String },
-    Closed { conn: u32, why: String },
+    /// `cert`: when the server's certificate was the only trouble, its SHA-256 fingerprint. See [`Ev::Trust`].
+    Closed { conn: u32, why: String, #[serde(default)] cert: String },
     /// From [`Op::Solve`].
     Solved { id: u32, answer: Option<String> },
     /// Answer with [`Op::Answer`], now or later.
@@ -334,6 +347,10 @@ pub enum Req {
     Profile { user: String },
     Status { presence: Presence, text: String },
     Nick { name: String },
+    /// Answer with [`Answer::Voice`] once others can hear us, after an [`Ev::Voice`] about ourselves.
+    VoiceJoin { channel: String, mute: bool, deaf: bool },
+    VoiceUpdate { mute: bool, deaf: bool },
+    VoiceLeave,
     /// Only for a network that is [`full`].
     Full { call: full::Call },
     /// Something from [`Manifest::menus`].
@@ -366,7 +383,10 @@ pub enum Op {
     /// Fires once. The same `id` replaces an earlier timer, and 0 ms cancels it.
     Timer { id: u32, ms: u64 },
     /// `pin`: accept exactly the certificate with this SHA-256 fingerprint.
-    Connect { conn: u32, host: String, port: u16, tls: bool, pin: String },
+    /// `identity`: show the server a certificate that is this account's alone. The app makes and keeps it.
+    Connect { conn: u32, host: String, port: u16, tls: bool, pin: String, #[serde(default)] identity: bool },
+    /// Loose packets to and from one server. Each comes as a [`RAW_DATA`].
+    Udp { conn: u32, host: String, port: u16 },
     /// An HTTPS request. What comes back is a [`RAW_HTTP`]. Short rate limits are waited out first.
     Http { id: u32, method: String, url: String, headers: Vec<(String, String)>, body: Option<Body> },
     /// A WebSocket. What it says comes as [`RAW_DATA`].
@@ -414,6 +434,8 @@ pub enum Answer {
     Text { title: String, text: String },
     /// A list to choose from.
     Pick { title: String, items: Vec<Choice> },
+    /// The most the network takes, in bits a second.
+    Voice { bitrate: u32 },
 }
 
 /// Choosing it runs one of the plugin's menu entries again, with these values.
@@ -445,6 +467,14 @@ pub enum Ev {
     React { channel: String, id: String, user: String, emoji: String, on: bool },
     Typing { channel: String, user: String, on: bool },
     Read { channel: String, id: String },
+    /// Someone is in a voice channel, or something about them there changed. They're in one at a time.
+    /// Only about ourselves while in a call. Another channel than before means we were moved.
+    Voice { user: String, channel: String, mute: bool, deaf: bool },
+    /// They left voice. About ourselves: the call is over.
+    VoiceGone { user: String },
+    /// Nobody vouches for the server's certificate, or it `changed`. The person is asked, and if they trust
+    /// it, it goes into the account's `pin` field and the plugin starts again.
+    Trust { fingerprint: String, changed: bool },
     /// Replaces [`Network::can`] for this account.
     Can { can: Vec<Can> },
     Toast { text: String },

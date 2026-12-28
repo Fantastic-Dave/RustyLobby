@@ -304,7 +304,7 @@ impl Irc {
     pub(crate) fn chan_event(&self, c: &Chan) -> Ev {
         Ev::Channel { channel: Channel {
             id: c.id.clone(), server: (!c.dm).then(|| NET.into()), kind: if c.dm { ChannelKind::Dm } else { ChannelKind::Text }, name: if c.dm { String::new() } else { c.name.trim_start_matches('#').to_string() },
-            topic: c.topic.clone(), position: if c.id == STATUS { -1 } else { 0 }, people: if c.dm { vec!["me".into(), c.id.trim_start_matches("dm-").into()] } else { vec![] }, parent: None,
+            topic: c.topic.clone(), position: if c.id == STATUS { -1 } else { 0 }, people: if c.dm { vec!["me".into(), c.id.trim_start_matches("dm-").into()] } else { vec![] }, ..Default::default()
         } }
     }
     /// The conversation with someone, opened if there is none yet.

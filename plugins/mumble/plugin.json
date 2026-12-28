@@ -1,0 +1,41 @@
+{
+  "api": 1,
+  "id": "mumble",
+  "name": "Mumble",
+  "version": "1.0.0",
+  "author": "Rusty Lobby",
+  "about": "Voice and text on any Mumble server.",
+  "permissions": { "connect": ["account"], "udp": true, "voice": true },
+  "network": {
+    "tag": "M",
+    "colour": "#4a6a8a",
+    "about": "Enter a server's address and the name you want there. The app makes a certificate for this account, which is how Mumble servers recognise you.",
+    "can": ["dm", "voice", "profile", "topic", "kick", "ban"],
+    "fields": [
+      { "id": "server", "label": "Server", "hint": "voice.example.com", "required": true },
+      { "id": "nick", "label": "Name", "required": true },
+      { "id": "password", "label": "Password (optional)", "kind": "secret", "note": "The server's, or your own if your name there has one." },
+      { "id": "port", "label": "Port", "hint": "64738", "advanced": true },
+      { "id": "tokens", "label": "Access tokens", "hint": "one, two", "kind": "secret", "note": "Passwords for single channels, separated by commas.", "advanced": true },
+      { "id": "pin", "label": "Only accept this certificate", "hint": "SHA-256 fingerprint", "note": "Filled in when you trust a server. Clear it to be asked again.", "advanced": true }
+    ]
+  },
+  "settings": [
+    { "id": "quality", "label": "Voice quality", "kind": "choice", "choices": ["Saves data", "Normal", "High", "Highest"], "default": "Normal", "note": "Servers can set a limit of their own. Takes effect with the next call." }
+  ],
+  "menus": [
+    { "id": "sit", "label": "Move here without joining the call", "at": "channel", "note": "" },
+    { "id": "new", "label": "Create a channel in this one", "at": "channel", "form": [
+      { "id": "name", "label": "Name", "required": true },
+      { "id": "about", "label": "Description" },
+      { "id": "temporary", "label": "Delete it when it's empty", "kind": "toggle", "default": "1", "note": "Many servers only let you make this kind." } ] },
+    { "id": "rename", "label": "Rename this channel", "at": "channel", "form": [ { "id": "name", "label": "New name", "required": true } ] },
+    { "id": "remove", "label": "Delete this channel", "at": "channel", "danger": true, "note": "Channels inside it go too, and everyone in them is moved out." },
+    { "id": "mute", "label": "Mute or unmute for everyone", "at": "user" },
+    { "id": "deafen", "label": "Deafen or undeafen for everyone", "at": "user" },
+    { "id": "bring", "label": "Move to my channel", "at": "user" },
+    { "id": "send", "label": "Move to another channel", "at": "user" },
+    { "id": "register", "label": "Register me on this server", "at": "server", "danger": false, "note": "Keeps your name for this account's certificate. Only an admin can undo it.", "form": [ { "id": "sure", "label": "Keep my name for me", "kind": "toggle", "default": "1" } ] },
+    { "id": "welcome", "label": "Welcome message", "at": "server" }
+  ]
+}

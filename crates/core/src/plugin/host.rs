@@ -32,11 +32,15 @@ pub enum Wake {
     Data(u32, u32, Vec<u8>, tokio::sync::OwnedSemaphorePermit),
     Opened(u32, u32),
     Closed(u32, u32, String),
+    /// Closed over the certificate, whose fingerprint comes last.
+    Untrusted(u32, u32, String, String),
+    /// Our own voice. Counts how far the plugin is behind.
+    Said(Vec<u8>, tokio::sync::OwnedSemaphorePermit),
     /// An answer to a request, as the plugin gets it.
     Raw(Vec<u8>),
 }
 
-struct Conn { serial: u32, web: bool, out: mpsc::UnboundedSender<Vec<u8>>, waiting: Arc<std::sync::atomic::AtomicUsize> }
+struct Conn { serial: u32, out: mpsc::UnboundedSender<Vec<u8>>, waiting: Arc<std::sync::atomic::AtomicUsize> }
 
 struct Host {
     plugin: Arc<Plugin>,
@@ -112,6 +116,7 @@ fn life(s: &Setup, account: &mut Option<Values>, rx: &Receiver<Wake>) -> Result<
         let fuel = c.get_fuel()?;
         c.set_fuel(fuel.saturating_sub(20_000 + len as u64 * 50))?;
         let raw = { let m = memory(&c)?; m.data(&c).get(ptr as usize..(ptr as usize).saturating_add(len as usize)).ok_or_else(|| Error::new("it pointed outside its memory"))?.to_vec() };
+        if raw.first().is_some_and(|b| *b < b' ') { c.data_mut().raw(&raw); return Ok(0) }
         let v = match serde_json::from_slice::<Op>(&raw) {
             Ok(op) => c.data_mut().op(op),
             Err(e) => { log::warn!("plugin {}: {e}", c.data().plugin.manifest.id); serde_json::Value::Null }
@@ -138,7 +143,7 @@ fn life(s: &Setup, account: &mut Option<Values>, rx: &Receiver<Wake>) -> Result<
         go.call(&mut *store, (p, raw.len() as u32)).map_err(short)
     };
     let tell = |store: &mut Store<Host>, i: &In| -> Result<(), String> { send(store, &serde_json::to_vec(i).map_err(|e| e.to_string())?) };
-    tell(&mut store, &In::Start { settings: s.plugin.settings(), account: account.clone() })?;
+    tell(&mut store, &In::Start { settings: s.plugin.settings(), account: account.clone().map(shown) })?;
     loop {
         let due = store.data().timers.iter().min_by_key(|t| t.1).map(|(id, at)| (*id, *at));
         let mut wait = due.map_or(Duration::from_secs(3600), |d| d.1.saturating_duration_since(Instant::now()));
@@ -158,13 +163,19 @@ fn life(s: &Setup, account: &mut Option<Values>, rx: &Receiver<Wake>) -> Result<
             Wake::Tell(i) => tell(&mut store, &i)?,
             Wake::Opened(c, n) => if mine(store.data(), c, n) { tell(&mut store, &In::Opened { conn: c })? },
             Wake::Raw(d) => send(&mut store, &d)?,
-            Wake::Data(c, n, d, _place) if store.data().conns.get(&c).is_some_and(|x| x.web) => if mine(store.data(), c, n) { let mut b = vec![RAW_DATA]; b.extend(c.to_le_bytes()); b.extend(d); send(&mut store, &b)? },
-            Wake::Data(c, n, d, _place) => if mine(store.data(), c, n) { tell(&mut store, &In::Data { conn: c, data: B64.encode(d) })? },
-            Wake::Closed(c, n, why) => if mine(store.data(), c, n) { store.data_mut().conns.remove(&c); tell(&mut store, &In::Closed { conn: c, why })? },
+            Wake::Said(d, _place) => send(&mut store, &d)?,
+            Wake::Data(c, n, d, _place) => if mine(store.data(), c, n) { let mut b = vec![RAW_DATA]; b.extend(c.to_le_bytes()); b.extend(d); send(&mut store, &b)? },
+            Wake::Closed(c, n, why) => if mine(store.data(), c, n) { store.data_mut().conns.remove(&c); tell(&mut store, &In::Closed { conn: c, why, cert: String::new() })? },
+            Wake::Untrusted(c, n, why, cert) => if mine(store.data(), c, n) { store.data_mut().conns.remove(&c); tell(&mut store, &In::Closed { conn: c, why, cert })? },
         }
         if let Some(a) = &store.data().account { if account.as_ref() != Some(a) { *account = Some(a.clone()) } }
     }
 }
+
+/// Kept with an account's sign-in, but not for the plugin.
+const IDENTITY: &str = "_identity";
+fn hidden(field: &str) -> bool { field.starts_with('_') }
+fn shown(mut v: Values) -> Values { v.retain(|k, _| !hidden(k)); v }
 
 fn memory(c: &Caller<'_, Host>) -> Result<wasmi::Memory, Error> {
     match c.get_export("memory") { Some(wasmi::Extern::Memory(m)) => Ok(m), _ => Err(Error::new("it has no memory")) }
@@ -185,7 +196,8 @@ impl Host {
                 }
             }
             Op::Timer { id, ms } => { if ms == 0 { self.timers.remove(&id); } else if self.timers.len() < 100 || self.timers.contains_key(&id) { self.timers.insert(id, Instant::now() + Duration::from_millis(ms.clamp(20, 86_400_000 * 7))); } }
-            Op::Connect { conn, host, port, tls, pin } => self.connect(conn, host, port, tls, pin),
+            Op::Connect { conn, host, port, tls, pin, identity } => self.connect(conn, host, port, tls, pin, identity),
+            Op::Udp { conn, host, port } => self.udp(conn, host, port),
             Op::Http { id, method, url, headers, body } => self.http(id, method, url, headers, body),
             Op::Socket { conn, url } => self.socket(conn, url),
             Op::Solve { id, challenge } => {
@@ -193,18 +205,17 @@ impl Host {
                 crate::runtime().spawn_blocking(move || { let _ = wake.send(Wake::Tell(In::Solved { id, answer: crate::altcha::solve(&challenge) })); });
             }
             Op::Device => return serde_json::json!({"os": match std::env::consts::OS { "android" => "Android", "windows" => "Windows", "macos" => "macOS", _ => "Linux" }, "mobile": cfg!(target_os = "android")}),
-            op @ (Op::Write { .. } | Op::WriteText { .. }) => if let Some((conn, c, d)) = match op { Op::Write { conn, data } => self.conns.get(&conn).map(|c| (conn, c, B64.decode(data).unwrap_or_default())), Op::WriteText { conn, text } => self.conns.get(&conn).map(|c| (conn, c, text.into_bytes())), _ => None } {
-                use std::sync::atomic::Ordering::Relaxed;
-                // A server that has stopped reading mustn't fill our memory.
-                if c.waiting.fetch_add(d.len(), Relaxed) > 4 << 20 { let _ = self.wake.send(Wake::Closed(conn, c.serial, "The server stopped reading".into())); } else { let _ = c.out.send(d); }
-            },
+            Op::Write { conn, data } => self.write(conn, B64.decode(data).unwrap_or_default()),
+            Op::WriteText { conn, text } => self.write(conn, text.into_bytes()),
             Op::Close { conn } => { self.conns.remove(&conn); }
             Op::Log { text } => log::info!("plugin {}: {}", self.plugin.manifest.id, text.chars().filter(|c| !c.is_control()).take(500).collect::<String>()),
             Op::Notify { title, text } => { if may.notify { let _ = self.events.send(Event::Notify { title: title.chars().take(100).collect(), text: text.chars().take(400).collect() }); } else { refused("show notifications") } }
             Op::SaveAccount { fields } => if let Some(a) = &mut self.account {
                 // The server decides where it may connect, so only the person changes that.
                 let mut f = fields;
-                if let Some(s) = a.get("server") { f.insert("server".into(), s.clone()); }
+                // What's hidden from the plugin stays as it is.
+                f.retain(|k, _| !hidden(k));
+                for (k, v) in a.iter().filter(|(k, _)| *k == "server" || hidden(k)) { f.insert(k.clone(), v.clone()); }
                 if f != *a && f.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>() < 64 << 10 { *a = f.clone(); let _ = self.events.send(Event::Account(if self.plugin.full() { f.remove("token").unwrap_or_default() } else { serde_json::to_string(&f).unwrap_or_default() })); }
             },
             Op::Put { key, value } => { if !self.plugin.folder.put(&self.who, &key, &value) { log::warn!("plugin {}: no room left to remember things", self.plugin.manifest.id) } }
@@ -222,17 +233,83 @@ impl Host {
         serde_json::Value::Null
     }
 
-    fn connect(&mut self, conn: u32, host: String, port: u16, tls: bool, pin: String) {
+    /// What isn't wrapped in JSON, because there's a lot of it.
+    fn raw(&mut self, b: &[u8]) {
+        let four = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]));
+        match (b[0], four(1), four(5)) {
+            (RAW_WRITE, Some(conn), _) => self.write(conn, b[5..].to_vec()),
+            (RAW_VOICE, Some(who), Some(at)) if b.len() >= 10 && b.len() < 5000 && self.plugin.manifest.permissions.voice && self.account.is_some() => if let Some(s) = self.session.upgrade() { s.heard(who, at, b[9] == 1, &b[10..]) },
+            _ => {}
+        }
+    }
+
+    fn write(&mut self, conn: u32, d: Vec<u8>) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let Some(c) = self.conns.get(&conn) else { return };
+        // A server that has stopped reading mustn't fill our memory.
+        if c.waiting.fetch_add(d.len(), Relaxed) > 4 << 20 { let _ = self.wake.send(Wake::Closed(conn, c.serial, "The server stopped reading".into())); } else { let _ = c.out.send(d); }
+    }
+
+    fn may_connect(&self, host: &str, port: u16) -> bool {
+        port != 0 && self.plugin.manifest.permissions.connect.iter().any(|c| match c.as_str() { "account" => self.account.as_ref().and_then(|a| a.get("server")).is_some_and(|s| s.trim().eq_ignore_ascii_case(host)), c => c.eq_ignore_ascii_case(&format!("{host}:{port}")) })
+    }
+
+    /// The certificate servers know this account by. Made the first time, and kept with the sign-in, out
+    /// of the plugin's sight.
+    fn identity(&mut self) -> Option<rl_net::tls::Identity> {
+        let a = self.account.as_mut()?;
+        if let Some(i) = a.get(IDENTITY).and_then(|s| rl_net::tls::Identity::read(s)) { return Some(i) }
+        let i = rl_net::tls::Identity::new().map_err(|e| log::error!("{e}")).ok()?;
+        a.insert(IDENTITY.into(), i.write());
+        let _ = self.events.send(Event::Account(serde_json::to_string(&a).unwrap_or_default()));
+        Some(i)
+    }
+
+    fn udp(&mut self, conn: u32, host: String, port: u16) {
         self.serial += 1;
         let n = self.serial;
         let (out, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let full = self.conns.len() >= CONNECTIONS && !self.conns.contains_key(&conn);
-        self.conns.insert(conn, Conn { serial: n, web: false, out, waiting: waiting.clone() });
+        self.conns.insert(conn, Conn { serial: n, out, waiting: waiting.clone() });
+        let wake = self.wake.clone();
+        if full || !self.plugin.manifest.permissions.udp || !self.may_connect(&host, port) { let _ = wake.send(Wake::Closed(conn, n, "The plugin isn't allowed to connect there".into())); return }
+        crate::runtime().spawn(async move {
+            let s = match rl_net::udp(&host, port).await { Ok(s) => s, Err(e) => { let _ = wake.send(Wake::Closed(conn, n, e.to_string())); return } };
+            if wake.send(Wake::Opened(conn, n)).is_err() { return }
+            let places = Arc::new(Semaphore::new(200));
+            let mut b = [0; 2048];
+            loop {
+                tokio::select! {
+                    d = rx.recv() => {
+                        let Some(d) = d else { return };
+                        waiting.fetch_sub(d.len(), std::sync::atomic::Ordering::Relaxed);
+                        // Lost packets are part of the deal, also when the network is away for a moment.
+                        if d.len() <= 1400 { let _ = s.send(&d).await; }
+                    }
+                    r = s.recv(&mut b) => match r {
+                        // When the plugin can't keep up, old packets are no use to it.
+                        Ok(k) => if let Ok(place) = places.clone().try_acquire_owned() { if wake.send(Wake::Data(conn, n, b[..k].to_vec(), place)).is_err() { return } },
+                        // Such as nobody listening there.
+                        Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+                    },
+                }
+            }
+        });
+    }
+
+    fn connect(&mut self, conn: u32, host: String, port: u16, tls: bool, pin: String, identity: bool) {
+        let ok = self.may_connect(&host, port);
+        let me = if ok && tls && identity { self.identity() } else { None };
+        self.serial += 1;
+        let n = self.serial;
+        let (out, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let full = self.conns.len() >= CONNECTIONS && !self.conns.contains_key(&conn);
+        self.conns.insert(conn, Conn { serial: n, out, waiting: waiting.clone() });
         let wake = self.wake.clone();
         let m = &self.plugin.manifest;
-        let ok = m.permissions.connect.iter().any(|c| match c.as_str() { "account" => self.account.as_ref().and_then(|a| a.get("server")).is_some_and(|s| s.trim().eq_ignore_ascii_case(&host)), c => c.eq_ignore_ascii_case(&format!("{host}:{port}")) });
-        if !ok || full || port == 0 {
+        if !ok || full {
             log::warn!("plugin {} isn't allowed to connect to {}", m.id, host.chars().filter(|c| !c.is_control()).take(80).collect::<String>());
             let _ = wake.send(Wake::Closed(conn, n, if full { "Too many connections".into() } else { "The plugin isn't allowed to connect there".into() }));
             return;
@@ -240,12 +317,12 @@ impl Host {
         let tag = format!("{}-{}", m.id, self.who);
         crate::runtime().spawn(async move {
             let open = async {
-                let s = rl_net::connect(&host, port, &tag).await.map_err(|e| e.to_string())?;
-                if tls { rl_net::tls::wrap(s, &host, Some(&pin)).await.map_err(|e| format!("No secure connection: {e}")) } else { Ok(s) }
+                let s = rl_net::connect(&host, port, &tag).await.map_err(|e| (e.to_string(), String::new()))?;
+                if tls { rl_net::tls::open(s, &host, Some(&pin), me.as_ref()).await.map_err(|e| (format!("No secure connection: {}", e.why), e.fingerprint)) } else { Ok(s) }
             };
             let s = match tokio::time::timeout(Duration::from_secs(60), open).await {
                 Ok(Ok(s)) => s,
-                Ok(Err(why)) => { let _ = wake.send(Wake::Closed(conn, n, why)); return }
+                Ok(Err((why, cert))) => { let _ = wake.send(if cert.is_empty() { Wake::Closed(conn, n, why) } else { Wake::Untrusted(conn, n, why, cert) }); return }
                 Err(_) => { let _ = wake.send(Wake::Closed(conn, n, "The server took too long to answer".into())); return }
             };
             let (mut r, mut w) = tokio::io::split(s);
@@ -338,7 +415,7 @@ impl Host {
         let (out, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let full = self.conns.len() >= CONNECTIONS && !self.conns.contains_key(&conn);
-        self.conns.insert(conn, Conn { serial: n, web: true, out, waiting: waiting.clone() });
+        self.conns.insert(conn, Conn { serial: n, out, waiting: waiting.clone() });
         let wake = self.wake.clone();
         if full || self.may_reach(&url).is_none() {
             log::warn!("plugin {} isn't allowed to connect to {}", self.plugin.manifest.id, url.chars().filter(|c| !c.is_control()).take(80).collect::<String>());

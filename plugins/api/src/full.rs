@@ -126,6 +126,8 @@ pub struct Channel {
     pub nsfw: bool,
     pub slowmode: u64,
     pub url: Option<String>,
+    /// How far in it's drawn.
+    pub depth: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -284,6 +286,9 @@ pub struct VoiceGrant {
     pub direct: Option<Vec<String>>,
     /// The most pixels this account's video may have. 0 is no limit.
     pub max_pixels: u32,
+    /// Set when the plugin carries the sound itself: the most it may take, in bits a second.
+    #[serde(skip)]
+    pub packets: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -322,6 +327,9 @@ pub enum Event {
     VoicePatch { user: Id, channel: Id, mute: Option<bool>, deaf: Option<bool>, video: Option<bool>, stream: Option<bool> },
     VoiceGrant(VoiceGrant),
     VoiceRefused(String),
+    /// From [`crate::Ev::Trust`].
+    #[serde(skip)]
+    Trust { fingerprint: String, changed: bool },
     /// Joining would show our network address to the others in the call.
     VoiceDirectOnly,
     /// From another connection in a direct call.
@@ -736,7 +744,7 @@ impl State {
                 if let Some(m) = self.msg_mut(&channel, &id) { m.content = text; m.spans = spans; m.edited = true }
             }
             Event::Can(c) => self.can = Some(c),
-            Event::Show(_) | Event::Notify { .. } | Event::Account(_) => {}
+            Event::Show(_) | Event::Notify { .. } | Event::Account(_) | Event::Trust { .. } => {}
             Event::VoiceGrant(_) | Event::VoiceRefused(_) | Event::VoiceDirectOnly | Event::VoiceSignal { .. } => {}
         }
     }
