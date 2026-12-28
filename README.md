@@ -104,7 +104,7 @@ Any push to `main` builds all three on GitHub Actions. Pushing a tag such as `v0
 
 Locally: `rustup target add wasm32-unknown-unknown` for the included plugins, then `cargo run --release -p rusty-lobby`. Linux needs clang 21 or later in `CC` and `CXX`, because WebRTC does.
 
-To sign Android builds with your own key, so updates install over each other, add the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`.
+To sign Android builds with your own key, so updates install over each other, add the secrets `ANDROID_KEYSTORE_BASE64` (or `ANDROID_KEY`) and `ANDROID_KEYSTORE_PASSWORD`. `ANDROID_KEY_ALIAS` is only needed if the keystore holds more than one key.
 
 ## Layout
 

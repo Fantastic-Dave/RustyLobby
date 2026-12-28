@@ -137,15 +137,25 @@ jobs:
           cp "$jar" android/app/libs/libwebrtc.jar
       - name: Signing key
         env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.ANDROID_KEY }}
           PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           # Without the secrets a throwaway key signs the APK. It installs, but can't update an earlier one.
-          if [ -n "$KEYSTORE" ]; then
-            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
-            { echo "RL_KEYSTORE=$RUNNER_TEMP/release.jks"; echo "RL_KEYSTORE_PASSWORD=$PASSWORD"; echo "RL_KEY_ALIAS=$ALIAS"; } >> "$GITHUB_ENV"
-          fi
+          f="$RUNNER_TEMP/release.jks"
+          if [ -z "$KEYSTORE" ]; then echo "::warning::No signing key is set, so a throwaway key signs this APK"; exit 0; fi
+          if ! printf %s "$KEYSTORE" | tr -d '[:space:]' | base64 -d > "$f" 2>/dev/null; then echo "::warning::The signing key isn't base64 text. A throwaway key signs this APK"; exit 0; fi
+          case "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" in
+            feedfeed | 3082* | 3080*) echo "The signing key looks like a keystore" ;;
+            *) echo "::warning::The signing key decodes, but isn't a keystore file. A throwaway key signs this APK"; exit 0 ;;
+          esac
+          if [ -z "$PASSWORD" ]; then echo "::warning::There's a signing key but no ANDROID_KEYSTORE_PASSWORD. A throwaway key signs this APK"; exit 0; fi
+          export PASSWORD
+          if ! l=$(keytool -list -v -keystore "$f" -storepass:env PASSWORD 2>/dev/null); then echo "::error::ANDROID_KEYSTORE_PASSWORD doesn't open the signing key"; exit 1; fi
+          # Most keystores hold one key, and then its name needn't be given.
+          [ -n "$ALIAS" ] || ALIAS=$(sed -n 's/^Alias name: //p' <<< "$l" | head -1)
+          { echo "RL_KEYSTORE=$f"; echo "RL_KEYSTORE_PASSWORD=$PASSWORD"; echo "RL_KEY_ALIAS=$ALIAS"; } >> "$GITHUB_ENV"
+          echo "Signing with your own key"
           echo "RL_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with: { gradle-version: "8.11.1" }
