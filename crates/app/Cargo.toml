@@ -43,6 +43,7 @@ keyring = { version = "3", default-features = false, features = ["async-secret-s
 
 # Skia has no build for the static C runtime that WebRTC needs on Windows, so FemtoVG draws there.
 [target.'cfg(windows)'.dependencies]
+winreg = "0.55"
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_SystemServices", "Win32_Security"] }
 slint = { version = "1.19", default-features = false, features = ["std", "unstable-fontique-012", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "system-tray", "unstable-winit-030"] }

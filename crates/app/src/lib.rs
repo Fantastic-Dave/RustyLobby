@@ -23,4 +23,4 @@ mod desktop;
 #[cfg(not(target_os = "android"))]
 use desktop as platform;
 #[cfg(not(target_os = "android"))]
-pub use desktop::{harden, only_one};
+pub use desktop::{forget_everything, harden, only_one, quit_running};

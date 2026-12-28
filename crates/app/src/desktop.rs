@@ -65,12 +65,21 @@ pub fn copy(text: &str) {
     });
 }
 
+/// As in `packaging/windows/setup.iss`.
+#[cfg(windows)]
+const APP_ID: &str = "FantasticDave.RustyLobby";
+
 pub fn notify(title: &str, body: &str) {
     let (t, b) = (title.to_string(), body.to_string());
     std::thread::spawn(move || {
         // Some Linux desktops read notification text as markup.
         let b = if cfg!(windows) { b } else { b.replace('&', "&amp;").replace('<', "&lt;") };
-        let _ = notify_rust::Notification::new().appname("Rusty Lobby").summary(&t).body(&b).show();
+        let mut n = notify_rust::Notification::new();
+        n.appname("Rusty Lobby").summary(&t).body(&b);
+        // Without the setup program, Windows doesn't know the app and would show nothing under its name.
+        #[cfg(windows)]
+        if winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(format!(r"Software\Classes\AppUserModelId\{APP_ID}")).is_ok() { n.app_id(APP_ID); }
+        if let Err(e) = n.show() { log::warn!("notification: {e}") }
     });
 }
 
@@ -176,7 +185,10 @@ pub fn ready(ui: &crate::App) {
 }
 
 pub fn run(ui: &crate::App) -> Result<(), slint::PlatformError> {
-    ui.show()?;
+    // At sign-in only the icon near the clock is wanted, if that's where closing the window leaves the app.
+    let mut hide = std::env::args().any(|a| a == "--background");
+    crate::app::with(|a| hide &= a.store.data.stay);
+    if hide { VISIBLE.store(false, Ordering::Relaxed); crate::app::with(|a| a.check_video()) } else { ui.show()? }
     let r = slint::run_event_loop_until_quit();
     TRAY.with_borrow_mut(|t| *t = None);
     r
@@ -201,9 +213,12 @@ pub fn only_one() -> bool {
 }
 
 #[cfg(windows)]
+fn main_name() -> Vec<u16> { format!("Local\\RustyLobby-{:08x}\0", tag()).encode_utf16().collect() }
+
+#[cfg(windows)]
 pub fn only_one() -> bool {
     use windows_sys::Win32::{Foundation::{GetLastError, ERROR_ALREADY_EXISTS}, System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE}};
-    let name: Vec<u16> = format!("Local\\RustyLobby-{:08x}\0", tag()).encode_utf16().collect();
+    let name = main_name();
     // SAFETY: the name ends in a zero, and the handle lives as long as the process.
     unsafe {
         let e = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
@@ -211,8 +226,57 @@ pub fn only_one() -> bool {
         if GetLastError() == ERROR_ALREADY_EXISTS { SetEvent(e); return false }
         let e = e as usize;
         std::thread::spawn(move || while WaitForSingleObject(e as _, INFINITE) == 0 { crate::app::post(show) });
+        let q = CreateEventW(std::ptr::null(), 0, 0, quit_name().as_ptr()) as usize;
+        if q != 0 { std::thread::spawn(move || while WaitForSingleObject(q as _, INFINITE) == 0 { crate::app::post(|_| { let _ = slint::quit_event_loop(); }) }); }
     }
     true
+}
+
+#[cfg(windows)]
+fn quit_name() -> Vec<u16> { format!("Local\\RustyLobby-{:08x}-quit\0", tag()).encode_utf16().collect() }
+
+#[cfg(windows)]
+fn event_exists(name: &[u16]) -> bool {
+    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::{OpenEventW, SYNCHRONIZATION_SYNCHRONIZE}};
+    // SAFETY: the name ends in a zero.
+    unsafe { let e = OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()); !e.is_null() && { CloseHandle(e); true } }
+}
+
+/// Asks the running copy to save and close, and waits until it has. False when it's still there.
+#[cfg(windows)]
+pub fn quit_running() -> bool {
+    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE}};
+    let main = main_name();
+    for _ in 0..75 {
+        if !event_exists(&main) {
+            // Its file is let go of a moment after the rest.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            return true;
+        }
+        // Again each time: one that has only just started may not be listening yet.
+        // SAFETY: the name ends in a zero.
+        unsafe { let e = OpenEventW(EVENT_MODIFY_STATE, 0, quit_name().as_ptr()); if !e.is_null() { SetEvent(e); CloseHandle(e); } }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    false
+}
+#[cfg(not(windows))]
+pub fn quit_running() -> bool { eprintln!("--quit is only for Windows"); false }
+
+/// Deletes the sign-ins with their key, the settings, and the plugins with what they keep.
+pub fn forget_everything() -> bool {
+    #[cfg(windows)]
+    if event_exists(&main_name()) { return false }
+    #[cfg(not(windows))]
+    if !only_one() { return false }
+    let d = data_dir();
+    rl_core::vault::Vault::new(&d).erase(&Keys);
+    let gone = |r: std::io::Result<()>| r.map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |_| true);
+    let ok = ["vault.json", "settings.json", "settings.broken.json"].iter().fold(true, |ok, f| gone(std::fs::remove_file(d.join(f))) && ok);
+    let ok = gone(std::fs::remove_dir_all(d.join("plugins"))) && ok;
+    // Only when nothing else is in it.
+    let _ = std::fs::remove_dir(&d);
+    ok
 }
 
 /// Tells separate data folders apart.

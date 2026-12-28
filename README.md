@@ -6,6 +6,14 @@ An independent project, not made or endorsed by Fluxer or Stoat.
 
 **Status: 0.5, a pre-release.** Signing in and messages have been used with real accounts on a real phone. Most of the rest has only been run against stand-in servers, a real LiveKit server, a real IRC server and a real Mumble server.
 
+## Installing
+
+Everything is on the [releases page](https://github.com/Fantastic-Dave/RustyLobby/releases).
+
+- **Android**: `RustyLobby-android-arm64.apk`.
+- **Windows 10 and 11**: `RustyLobby-windows-x86_64-setup.exe`. It installs for you alone, without administrator rights, updates an earlier version, and can start the app quietly when you sign in. Uninstall it from Windows' list of apps, and it asks whether to delete your sign-ins and settings too. The zip is the same app without installing. The setup program isn't signed, so SmartScreen may warn about it: compare it with `SHA256SUMS.txt` if you want to be sure.
+- **Linux**: unpack `RustyLobby-linux-x86_64.tar.gz` and run `rusty-lobby`.
+
 ## What it does
 
 - Several accounts on either network, side by side, including self-hosted servers. All direct messages share one list.
@@ -122,6 +130,7 @@ To sign Android builds with your own key, so updates install over each other, ad
 | `crates/denoise` | Noise cancelling |
 | `crates/app` | The interface (Slint) and app logic |
 | `android` | The small Java part Android requires for permissions, cameras, screen capture and the background service |
+| `packaging` | The Windows setup program |
 | `vendor/webrtc-sys` | LiveKit's WebRTC bindings with small changes, listed in its `CHANGED.md` |
 | `tests/mock` | Stand-in Fluxer and Stoat servers for trying the app offline |
 
