@@ -6,6 +6,7 @@ mod formats;
 mod media;
 mod mesh;
 mod mic;
+mod packets;
 mod share;
 #[cfg(target_os = "linux")]
 mod sound_linux;
@@ -16,6 +17,7 @@ pub use share::android;
 pub use camera::{android_frame, android_lost};
 pub use camera::{cameras, Camera, PATTERN};
 pub use mesh::Direct;
+pub use packets::{Ear, Line, Packet};
 pub use check::{Check, CheckEvent};
 pub use mic::{level as mic_level, Kind, Noise};
 pub use share::{sources, Source, SourceKind};
@@ -128,6 +130,16 @@ impl Voice {
         let (tx, events) = unbounded_channel();
         tokio::spawn(async move {
             let end = mesh::run(d, opts, rx, tx.clone()).await;
+            let _ = tx.send(Event::Ended(end.err()));
+        });
+        (Voice { cmd }, events)
+    }
+    /// For networks whose plugin carries the sound itself.
+    pub fn packets(line: Line, opts: Options) -> (Voice, UnboundedReceiver<Event>) {
+        let (cmd, rx) = unbounded_channel();
+        let (tx, events) = unbounded_channel();
+        tokio::spawn(async move {
+            let end = packets::run(line, opts, rx, tx.clone()).await;
             let _ = tx.send(Event::Ended(end.err()));
         });
         (Voice { cmd }, events)

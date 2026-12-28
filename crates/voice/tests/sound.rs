@@ -169,3 +169,56 @@ async fn muting_while_connecting() {
         talk(&mut s, Duration::from_millis(500)).await;
     }
 }
+
+/// A network whose plugin carries the sound: the microphone comes out as packets, and packets come out of
+/// the speakers, with no call of WebRTC's own. After it, a normal call still has its devices.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn packets_go_out_and_come_back() {
+    use rl_voice::{Ear, Line, Packet};
+    use std::sync::{atomic::{AtomicU32, Ordering::Relaxed}, Arc};
+    let tone = Tone::start();
+    let (ear, count) = (Ear::default(), Arc::new(AtomicU32::new(0)));
+    let (e, c) = (ear.clone(), count.clone());
+    let line = Line { send: Box::new(move |p| { c.fetch_add(1, Relaxed); e.hear(Packet { who: 7, ..p }) }), ear, bitrate: 40_000 };
+    let (v, mut rx) = Voice::packets(line, Options { noise: Noise::Off, echo_cancellation: false, auto_gain: false, ..Default::default() });
+    let said = |rx: &mut UnboundedReceiver<Event>| {
+        let mut last = None;
+        while let Ok(e) = rx.try_recv() {
+            match e {
+                Event::Connected { mic } => mic.unwrap(),
+                Event::Speaking(w) => last = Some(w),
+                Event::Ended(Some(e)) | Event::Problem(e) => panic!("{e}"),
+                _ => {}
+            }
+        }
+        last
+    };
+    sleep(Duration::from_secs(3)).await;
+    assert_eq!(said(&mut rx), Some(vec!["7".into(), String::new()]));
+    let n = count.swap(0, Relaxed);
+    sleep(Duration::from_secs(2)).await;
+    let (first, n) = (n, count.swap(0, Relaxed));
+    assert!(first > 0 && (90..110).contains(&n), "{n} packets in two seconds");
+    let l = speakers(1000);
+    assert!(l > 4000.0, "the speakers are at {l}");
+    v.deaf(true);
+    sleep(Duration::from_millis(800)).await;
+    assert_eq!(said(&mut rx), Some(vec![]));
+    count.store(0, Relaxed);
+    assert!(speakers(500) < 50.0);
+    assert_eq!(count.load(Relaxed), 0, "still sending while deafened");
+    v.deaf(false);
+    sleep(Duration::from_millis(800)).await;
+    assert_eq!(said(&mut rx), Some(vec!["7".into(), String::new()]));
+    v.leave();
+    sleep(Duration::from_millis(800)).await;
+    drop(tone);
+
+    let _tone = Tone::start();
+    let mut s = [join("c0"), join("c1")];
+    s[0].0.roster(vec![("c1".into(), "u1".into())]);
+    s[1].0.roster(vec![("c0".into(), "u0".into())]);
+    let heard = talk(&mut s, Duration::from_secs(6)).await;
+    assert!(heard[&0].contains(&"u1".into()) && heard[&1].contains(&"u0".into()), "a normal call afterwards has no sound: {heard:?}");
+}

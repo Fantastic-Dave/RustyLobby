@@ -104,6 +104,7 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   /// calls, just increments the reference count.
   ///
   /// @return true if Platform ADM is ready for use, false if initialization failed.
+  bool Divert(webrtc::AudioTransport* to);  // Rusty Lobby
   bool AcquirePlatformAdm();
 
   /// Releases a reference to the Platform ADM.

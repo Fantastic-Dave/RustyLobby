@@ -175,6 +175,20 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
   return true;
 }
 
+// Rusty Lobby: gives the devices' sound to someone else, or back to WebRTC with nullptr. They can only
+// change hands while they're still.
+bool AdmProxy::Divert(webrtc::AudioTransport* to) {
+  return RunOnWorker([this, to] {
+    RTC_DCHECK_RUN_ON(worker_thread_);
+    if (!platform_adm_ || (to && !IsPlatformPlayoutActive())) return false;
+    platform_adm_->StopRecording();
+    platform_adm_->StopPlayout();
+    recording_ = false;
+    playing_ = false;
+    return platform_adm_->RegisterAudioCallback(to ? to : audio_transport_) == 0;
+  });
+}
+
 bool AdmProxy::AcquirePlatformAdm() {
   return RunOnWorker([this] {
     RTC_DCHECK_RUN_ON(worker_thread_);

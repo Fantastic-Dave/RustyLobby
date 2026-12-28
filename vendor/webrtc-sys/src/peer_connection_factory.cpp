@@ -41,6 +41,7 @@
 #include "api/audio_options.h"
 #include "livekit/adm_proxy.h"
 #include "livekit/audio_track.h"
+#include "livekit/lobby_sound.h"
 #include "livekit/peer_connection.h"
 #include "livekit/rtc_error.h"
 #include "livekit/rtp_parameters.h"
@@ -320,6 +321,10 @@ class CaptureFilter : public webrtc::CustomProcessing {
   int sample_rate_ = 0;
 };
 
+std::unique_ptr<webrtc::CustomProcessing> MakeCaptureFilter() {
+  return std::make_unique<CaptureFilter>();
+}
+
 class PeerConnectionObserver;
 
 PeerConnectionFactory::PeerConnectionFactory(
@@ -365,6 +370,8 @@ PeerConnectionFactory::PeerConnectionFactory(
       std::make_shared<AudioDeviceController>(rtc_runtime_, adm_proxy_);
 
   dependencies.adm = adm_proxy_;
+  // Rusty Lobby: see lobby_sound.cpp.
+  SetSoundDevices(adm_proxy_);
 
   auto video_encoder_factory =
       std::make_unique<livekit_ffi::VideoEncoderFactory>();
@@ -407,6 +414,7 @@ PeerConnectionFactory::~PeerConnectionFactory() {
   webrtc::Thread* net = rtc_runtime_->network_thread();
   net->BlockingCall([&] { net->socketserver()->set_network_binder(nullptr); });
 #endif
+  SetSoundDevices(nullptr);
   peer_factory_ = nullptr;
   audio_device_ = nullptr;
   rtc_runtime_->worker_thread()->BlockingCall(
