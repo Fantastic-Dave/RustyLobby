@@ -5,7 +5,7 @@ export { Theme, PersonItem, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, 
 
 export struct ServerItem { key: string, name: string, initials: string, icon: image, has-icon: bool, net: string, net-name: string, net-colour: color, unread: bool, mentions: int, selected: bool, offline: bool }
 // kind: 0 text, 1 voice, 2 announcement, 3 forum, 4 thread, 5 link, 6 stage, 10 category, 20 private, 30 someone in voice
-export struct ChannelItem { id: string, name: string, kind: int, unread: bool, mentions: int, selected: bool, note: string, avatar: image, has-avatar: bool, initials: string, presence: int, speaking: bool, muted: bool, deaf: bool, live: bool, closed: bool }
+export struct ChannelItem { id: string, name: string, kind: int, unread: bool, mentions: int, selected: bool, note: string, avatar: image, has-avatar: bool, initials: string, presence: int, speaking: bool, muted: bool, deaf: bool, live: bool, closed: bool, depth: int }
 /// One noise filter in the comparison.
 export struct FilterRow { id: string, name: string, note: string, chosen: bool, playing: bool }
 export struct MenuItem { id: string, label: string, danger: bool }
@@ -66,7 +66,7 @@ component ChannelRow inherits Rectangle {
         x: 8px; width: parent.width - 16px; height: parent.height - 2px; border-radius: 7px;
         background: c.selected ? Theme.active : t.has-hover ? Theme.hover : transparent;
         HorizontalLayout {
-            padding-left: c.kind == 30 ? 30px : c.kind == 4 ? 26px : 8px; padding-right: 8px; spacing: 8px;
+            padding-left: (c.kind == 30 ? 30px : c.kind == 4 ? 26px : 8px) + min(c.depth, 6) * 14px; padding-right: 8px; spacing: 8px;
             if c.kind < 10: VerticalLayout { alignment: center; Icon {
                 source: c.kind == 1 ? @image-url("icons/volume.svg") : c.kind == 2 ? @image-url("icons/horn.svg") : c.kind == 3 ? @image-url("icons/forum.svg") : c.kind == 4 ? @image-url("icons/thread.svg") : c.kind == 5 ? @image-url("icons/link.svg") : c.kind == 6 ? @image-url("icons/stage.svg") : @image-url("icons/hash.svg");
                 width: 18px; height: 18px;
@@ -199,6 +199,7 @@ export component App inherits Window {
     in property <bool> deaf;
     in property <bool> sharing;
     in property <bool> filming;
+    in property <bool> voice-only;
     /// 0 speaking, 1 listening, 2 hand up, 3 invited to speak.
     in property <int> stage-role;
     in property <string> big-id;
@@ -386,7 +387,7 @@ export component App inherits Window {
                                     spacing: 6px; alignment: start;
                                     if root.stage-role == 0: IconButton { size: 38px; icon: root.muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg"); tint: root.muted ? Theme.danger : Theme.text; label: root.muted ? "Unmute" : "Mute"; clicked => { root.act("mute", "", ""); } }
                                     IconButton { size: 38px; icon: root.deaf ? @image-url("icons/ear-off.svg") : @image-url("icons/ear.svg"); tint: root.deaf ? Theme.danger : Theme.text; label: root.deaf ? "Undeafen" : "Deafen"; clicked => { root.act("deafen", "", ""); } }
-                                    if root.stage-role == 0: IconButton { size: 38px; icon: root.sharing ? @image-url("icons/screen-off.svg") : @image-url("icons/screen.svg"); tint: root.sharing ? Theme.good : Theme.text; label: root.sharing ? "Stop sharing" : "Share screen"; clicked => { root.act("share", "", ""); } }
+                                    if root.stage-role == 0 && !root.voice-only: IconButton { size: 38px; icon: root.sharing ? @image-url("icons/screen-off.svg") : @image-url("icons/screen.svg"); tint: root.sharing ? Theme.good : Theme.text; label: root.sharing ? "Stop sharing" : "Share screen"; clicked => { root.act("share", "", ""); } }
                                     IconButton { size: 38px; icon: @image-url("icons/hangup.svg"); tint: Theme.danger; label: "Leave call"; clicked => { root.act("leave", "", ""); } }
                                 }
                             }
@@ -526,8 +527,8 @@ export component App inherits Window {
                     if root.stage-role == 0: IconButton { size: bar.b; fill: Theme.card; icon: root.muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg"); tint: root.muted ? Theme.danger : Theme.text; label: root.muted ? "Unmute" : "Mute"; clicked => { root.act("mute", "", ""); } }
                     if root.stage-role > 0: IconButton { size: bar.b; fill: root.stage-role == 1 ? Theme.card : Theme.accent; icon: @image-url("icons/hand.svg"); tint: root.stage-role == 1 ? Theme.text : Theme.on-accent; label: root.stage-role == 1 ? "Raise your hand" : root.stage-role == 2 ? "Lower your hand" : "Accept and speak"; clicked => { root.act("hand", "", ""); } }
                     IconButton { size: bar.b; fill: Theme.card; icon: root.deaf ? @image-url("icons/ear-off.svg") : @image-url("icons/ear.svg"); tint: root.deaf ? Theme.danger : Theme.text; label: root.deaf ? "Undeafen" : "Deafen"; clicked => { root.act("deafen", "", ""); } }
-                    if root.stage-role == 0: IconButton { size: bar.b; fill: Theme.card; icon: root.filming ? @image-url("icons/camera.svg") : @image-url("icons/camera-off.svg"); tint: root.filming ? Theme.good : Theme.text; label: root.filming ? "Turn the camera off" : "Turn the camera on"; clicked => { root.act("camera", "", ""); } }
-                    if root.stage-role == 0: IconButton { size: bar.b; fill: Theme.card; icon: root.sharing ? @image-url("icons/screen-off.svg") : @image-url("icons/screen.svg"); tint: root.sharing ? Theme.good : Theme.text; label: root.sharing ? "Stop sharing" : "Share screen"; clicked => { root.act("share", "", ""); } }
+                    if root.stage-role == 0 && !root.voice-only: IconButton { size: bar.b; fill: Theme.card; icon: root.filming ? @image-url("icons/camera.svg") : @image-url("icons/camera-off.svg"); tint: root.filming ? Theme.good : Theme.text; label: root.filming ? "Turn the camera off" : "Turn the camera on"; clicked => { root.act("camera", "", ""); } }
+                    if root.stage-role == 0 && !root.voice-only: IconButton { size: bar.b; fill: Theme.card; icon: root.sharing ? @image-url("icons/screen-off.svg") : @image-url("icons/screen.svg"); tint: root.sharing ? Theme.good : Theme.text; label: root.sharing ? "Stop sharing" : "Share screen"; clicked => { root.act("share", "", ""); } }
                     IconButton { size: bar.b; fill: Theme.card; icon: @image-url("icons/more.svg"); tint: Theme.text; label: "More"; clicked => { root.act("call-menu", "", ""); } }
                     IconButton { size: bar.b; fill: #c0353a; icon: @image-url("icons/hangup.svg"); tint: white; label: "Leave call"; clicked => { root.act("leave", "", ""); } }
                 }

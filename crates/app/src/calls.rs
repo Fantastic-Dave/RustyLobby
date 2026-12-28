@@ -2,7 +2,7 @@
 
 use crate::{FilterRow, app::{go, post, rt, with, App, Call, MenuFn}, platform};
 use rl_core::{StageChange, settings::Noise, ChannelKind, Event, Id, StageRole, VoiceGrant};
-use rl_voice::{Check, CheckEvent, Direct, Kind, Event as VEvent, Feed, Options, Voice};
+use rl_voice::{Check, CheckEvent, Direct, Ear, Kind, Line, Packet, Event as VEvent, Feed, Options, Voice};
 use std::{collections::{HashMap, HashSet}, sync::{atomic::{AtomicBool, Ordering}, Arc}, time::Duration};
 
 impl App {
@@ -16,7 +16,9 @@ impl App {
 
     fn join_now(&mut self, acc: u32, ch: Id, mic: bool, direct: bool) {
         // Before the server hears of it, or others would see us join and drop out.
-        if let Some(m) = rl_voice::blocked() { return self.toast(&m) }
+        // A plugin's voice goes over its own connection, which keeps to the proxy.
+        let packets = self.acc(acc).is_some_and(|a| !a.cfg.net.full());
+        if let Some(m) = rl_voice::blocked().filter(|_| !packets) { return self.toast(&m) }
         self.ui.set_compare_open(false);
         self.stop_check();
         self.end_call();
@@ -26,7 +28,7 @@ impl App {
         let ring: Vec<Id> = if c.server.is_none() && a.state.voice_in(&ch).is_empty() { c.recipients.iter().filter(|r| **r != a.state.me).cloned().collect() } else { vec![] };
         self.serial += 1;
         let role = if c.kind == ChannelKind::Stage { StageRole::Audience } else { StageRole::Speaker };
-        self.call = Some(Call { acc, channel: ch.clone(), voice: None, state: "Connecting…".into(), muted: !mic, deaf: false, sharing: false, filming: false, connection: None, direct: false, role, speaking: HashSet::new(), feeds: HashSet::new(), watching: HashSet::new(), silenced: HashSet::new(), frames: HashMap::new(), big: None, serial: self.serial });
+        self.call = Some(Call { acc, channel: ch.clone(), voice: None, state: "Connecting…".into(), muted: !mic, deaf: false, sharing: false, filming: false, connection: None, direct: false, packets, lost: false, role, speaking: HashSet::new(), feeds: HashSet::new(), watching: HashSet::new(), silenced: HashSet::new(), frames: HashMap::new(), big: None, serial: self.serial });
         self.waiting_call = Some((acc, ch.clone()));
         if let Some(a) = self.acc_mut(acc) { a.state.apply(Event::Ring { channel: ch.clone(), from: String::new(), ringing: false }) }
         self.ui.set_page("call".into());
@@ -74,6 +76,13 @@ impl App {
         let serial = self.serial;
         let _rt = rt().enter();
         let (v, mut rx) = match g.direct {
+            None if g.packets.is_some() => {
+                let Some(cl) = self.accs.iter().find(|a| a.id == acc).and_then(|a| a.client.clone()) else { return };
+                let ear = Ear::default();
+                let e = ear.clone();
+                cl.hear(Some(Box::new(move |who, at, last, opus| e.hear(Packet { who, at, last, opus: opus.to_vec() }))));
+                Voice::packets(Line { send: Box::new(move |p| cl.say(p.at, p.last, &p.opus)), ear, bitrate: g.packets.unwrap_or(40_000) }, o)
+            }
             Some(stun) => Voice::direct(Direct { connection: g.connection.unwrap_or_default(), stun }, o),
             None => Voice::join(g.url, g.token, g.e2ee_key, o),
         };
@@ -105,6 +114,7 @@ impl App {
         if let Some(v) = c.voice.as_ref().filter(|_| c.direct) {
             v.roster(list.iter().filter(|x| x.p2p && x.connection != c.connection).filter_map(|x| Some((x.connection.clone()?, x.user.clone()))).collect());
         }
+        if c.packets && c.voice.is_some() { return self.seat_changed(acc) }
         if a.state.channels.get(&c.channel).is_none_or(|x| x.kind != ChannelKind::Stage) { return }
         let Some(role) = list.iter().find(|x| x.user == a.state.me && (c.connection.is_none() || x.connection == c.connection)).map(|x| x.stage) else { return };
         if role == c.role { return }
@@ -116,6 +126,52 @@ impl App {
             (StageRole::Speaker, _) => self.toast("You're in the audience now"),
             _ => {}
         }
+    }
+
+    /// Someone may have moved us, or thrown us out. Only for networks whose plugin says where we are.
+    fn seat_changed(&mut self, acc: u32) {
+        let Some(a) = self.acc(acc) else { return };
+        let Some(c) = self.call.as_ref() else { return };
+        match a.state.voice.values().find(|v| v.user == a.state.me) {
+            Some(v) if v.channel != c.channel => {
+                let (to, name) = (v.channel.clone(), a.state.channels.get(&v.channel).map(|c| c.name.clone()).unwrap_or_default());
+                platform::call_started(&to);
+                self.call.as_mut().expect("checked").channel = to;
+                self.toast(&format!("You were moved to {name}"))
+            }
+            Some(_) => {}
+            // News about an earlier call can come after a new one has started, so this one gets a moment.
+            None => {
+                let serial = c.serial;
+                slint::Timer::single_shot(Duration::from_millis(700), move || with(move |x| {
+                    let gone = x.call.as_ref().is_some_and(|c| c.serial == serial && !c.lost) && x.acc(acc).is_some_and(|a| !a.state.voice.values().any(|v| v.user == a.state.me));
+                    if gone { x.end_call(); x.toast("You're no longer in the call") }
+                }))
+            }
+        }
+    }
+
+    /// The connection a call depends on went away or came back.
+    pub fn line_changed(&mut self, acc: u32, up: bool) {
+        let Some(c) = self.call.as_mut().filter(|c| c.acc == acc && c.packets && c.voice.is_some()) else { return };
+        if !up {
+            c.lost = true;
+            c.state = "Reconnecting…".into();
+            c.speaking.clear();
+            return self.render_side();
+        }
+        if !c.lost { return }
+        let (serial, ch, mute, deaf) = (c.serial, c.channel.clone(), c.muted, c.deaf);
+        let Some(cl) = self.client(acc) else { return };
+        go(async move { cl.voice_join(None, &ch, &[], mute, deaf, false).await }, move |a, r| {
+            let Some(c) = a.call.as_mut().filter(|c| c.serial == serial) else { return };
+            match r {
+                Ok(_) => { c.lost = false; c.state = "Connected".into(); a.tell_voice(); a.render() }
+                // Gone again already: the next time it's back, this is tried once more.
+                Err(_) if a.acc(acc).is_some_and(|x| !x.state.online) => {}
+                Err(e) => { a.end_call(); a.toast(&e.to_string()) }
+            }
+        })
     }
 
     pub fn on_voice(&mut self, serial: u64, e: VEvent) {
@@ -311,8 +367,8 @@ impl App {
         let title = format!("Noise cancelling: {name}");
         let mut v: Vec<(&str, bool, MenuFn)> = vec![
             (&title, false, Box::new(|x| later_menu(|x| x.noise_menu(), x))),
-            ("Choose a camera", false, Box::new(|x| x.camera_menu())),
         ];
+        if !c.packets { v.push(("Choose a camera", false, Box::new(|x| x.camera_menu()))) }
         if stage {
             let me = self.acc(acc).map(|a| a.state.me.clone()).unwrap_or_default();
             self.stage_menu(acc, &me, &mut v)

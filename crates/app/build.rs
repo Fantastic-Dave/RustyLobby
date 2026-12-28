@@ -1,6 +1,6 @@
 use std::{env, path::PathBuf, process::Command};
 
-const PLUGINS: [&str; 4] = ["fluxer", "stoat", "irc", "logger"];
+const PLUGINS: [&str; 5] = ["fluxer", "stoat", "irc", "mumble", "logger"];
 
 fn main() {
     let c = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
@@ -23,7 +23,7 @@ fn main() {
 fn plugins() {
     let src = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../plugins");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    for d in ["api/src", "kit/src", "fluxer", "stoat", "irc", "logger", "Cargo.toml", "Cargo.lock"] { println!("cargo:rerun-if-changed={}", src.join(d).display()) }
+    for d in ["api/src", "kit/src", "fluxer", "stoat", "irc", "mumble", "logger", "Cargo.toml", "Cargo.lock"] { println!("cargo:rerun-if-changed={}", src.join(d).display()) }
     // Already built elsewhere, for a toolchain without the wasm target.
     println!("cargo:rerun-if-env-changed=RL_PLUGINS");
     if let Some(d) = env::var_os("RL_PLUGINS").map(PathBuf::from) {

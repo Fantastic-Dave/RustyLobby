@@ -386,7 +386,7 @@ impl Mumble {
         };
         let mine = self.my_name().to_lowercase();
         let named = !mine.is_empty() && text.to_lowercase().split(|c: char| !c.is_alphanumeric() && !mine.contains(c)).any(|w| w == mine);
-        let m = Message { id: self.next_id(), channel: to, author: from.as_ref().map_or(SERVER.into(), |p| p.id.to_string()), author_name: Some(from.map_or_else(|| "Server".into(), |p| p.name)), text, spans, time: host::now(), mentions_me: named, ..Default::default() };
+        let m = Message { id: self.next_id(), channel: to, author: from.as_ref().map_or(SERVER.into(), |p| p.id.to_string()), author_name: from.is_none().then(|| "Server".into()), text, spans, time: host::now(), mentions_me: named, ..Default::default() };
         self.keep(&m);
         host::tell(vec![Ev::Message { message: Box::new(m) }]);
     }

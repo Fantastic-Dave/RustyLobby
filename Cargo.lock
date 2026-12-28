@@ -6034,6 +6034,7 @@ dependencies = [
  "livekit-api",
  "log",
  "pulseaudio",
+ "rl-core",
  "rl-denoise",
  "rl-net",
  "serde_json",

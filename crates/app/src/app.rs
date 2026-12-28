@@ -73,6 +73,10 @@ pub struct Call {
     pub connection: Option<String>,
     /// Connected straight to the others.
     pub direct: bool,
+    /// The plugin carries the sound, and there are no pictures.
+    pub packets: bool,
+    /// Its connection went away, and we join again when it's back.
+    pub lost: bool,
     pub role: StageRole,
     pub speaking: HashSet<Id>,
     pub feeds: HashSet<(Id, Feed)>,
@@ -246,6 +250,7 @@ impl App {
 
     /// Drops the account's connection and makes a new one, as on the first day.
     pub fn reconnect(&mut self, id: u32) {
+        if self.call.as_ref().is_some_and(|c| c.acc == id && c.packets) { self.end_call() }
         let Some(a) = self.acc_mut(id) else { return };
         a.client = None;
         a.state.online = false;
@@ -326,6 +331,7 @@ impl App {
                 Event::VoiceGrant(g) => { self.start_voice(id, g.clone()); continue }
                 Event::VoiceDirectOnly => { self.ask_direct(id); continue }
                 Event::VoiceSignal { from, user, data } => { if let Some(v) = self.call.as_ref().filter(|c| c.acc == id && c.direct).and_then(|c| c.voice.as_ref()) { v.signal(from.clone(), user.clone(), data.clone()) } continue }
+                Event::Trust { fingerprint, changed } => { if let Some(a) = self.acc_mut(id) { a.fresh = false } self.ask_trust(id, fingerprint, *changed); continue }
                 Event::VoiceRefused(m) => {
                     if self.waiting_call.as_ref().is_some_and(|c| c.0 == id) { self.end_call() }
                     self.toast(m);
@@ -354,6 +360,7 @@ impl App {
             let fresh_start = matches!(e, Event::Reset(_));
             let voice = matches!(e, Event::Voice { .. } | Event::VoicePatch { .. } | Event::Reset(_));
             self.show_change(id, &e);
+            let line = match &e { Event::Disconnected(_) => Some(false), Event::Connected | Event::Reset(_) => Some(true), _ => None };
             let new = if let Event::Message { msg, .. } = &e { Some(msg.clone()) } else { None };
             let Some(a) = self.acc_mut(id) else { return };
             let mut wrong = None;
@@ -363,6 +370,7 @@ impl App {
             if let Some(m) = wrong { self.plugin_account(id, &m) }
             if let Some(m) = new { self.show_plugins(id, SeenKind::New, &m) }
             if voice { self.voice_changed(id) }
+            if let Some(up) = line { self.line_changed(id, up) }
             let Some(a) = self.acc_mut(id) else { return };
             if fresh_start {
                 let name = a.state.users.get(&a.state.me).map(|u| u.tag()).unwrap_or_default();
@@ -1118,6 +1126,9 @@ impl App {
         let d = || id.clone();
         let builtin = a.cfg.net.full();
         let here = self.channel.clone().filter(|c| c.0 == acc).map(|c| c.1).unwrap_or_default();
+        // From the call screen it's about the call's channel.
+        let there = |c: &Id| a.state.seats.get(c).is_some_and(|s| s.contains_key(&id));
+        let here = if there(&here) { here } else { self.call.as_ref().filter(|c| c.acc == acc && there(&c.channel)).map(|c| c.channel.clone()).unwrap_or(here) };
         let extra = self.plugin_entries(Place::User, acc, &self.target(acc, Some(&here), Some(&id)));
         let can = |c: Can| self.can(acc, c);
         let mut v: Vec<(&str, bool, MenuFn)> = vec![];
@@ -1134,13 +1145,13 @@ impl App {
             v.push(("Message", false, Box::new(move |x| x.dm(acc, i))));
             let i = d();
             match u.relation {
-                Relation::None => { let t = u.tag(); v.push(("Add friend", false, Box::new(move |x| x.run(acc, if builtin { "Friend request sent" } else { "Added" }, |c| async move { c.add_friend(&t).await })))) }
+                Relation::None if builtin || can(Can::Friend) => { let t = u.tag(); v.push(("Add friend", false, Box::new(move |x| x.run(acc, if builtin { "Friend request sent" } else { "Added" }, |c| async move { c.add_friend(&t).await })))) }
                 Relation::Friend => v.push(("Remove friend", true, Box::new(move |x| x.open_form("Remove this friend?", "", "Remove", true, &[], Box::new(move |x, _| x.run(acc, "", |c| async move { c.drop_friend(&i).await })))))),
                 _ => {}
             }
             let i = d();
             let on = u.relation != Relation::Blocked;
-            v.push((if on { "Block" } else { "Unblock" }, on, Box::new(move |x| x.run(acc, if on { "Blocked" } else { "Unblocked" }, |c| async move { c.block(&i, on).await }))));
+            if builtin || can(Can::Block) { v.push((if on { "Block" } else { "Unblock" }, on, Box::new(move |x| x.run(acc, if on { "Blocked" } else { "Unblocked" }, |c| async move { c.block(&i, on).await })))) }
             if let Some(c) = self.call.as_ref().filter(|c| c.acc == acc && a.state.voice_in(&c.channel).iter().any(|v| v.user == id)) {
                 let i = d();
                 let on = !c.silenced.contains(&id);

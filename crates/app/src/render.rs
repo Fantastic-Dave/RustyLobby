@@ -142,10 +142,11 @@ impl App {
 
         let call = self.call.as_ref().map(|c| {
             let name = self.acc(c.acc).and_then(|a| { let ch = a.state.channels.get(&c.channel)?; let s = ch.server.as_ref().and_then(|s| a.state.servers.get(s)).map(|s| format!(" · {}", s.name)); Some(format!("{}{}", a.state.channel_name(ch), s.unwrap_or_default())) }).unwrap_or_default();
-            (name, if c.direct { format!("{}, direct", c.state) } else { c.state.clone() }, c.muted, c.deaf, c.sharing, c.filming, match c.role { StageRole::Speaker => 0, StageRole::Audience => 1, StageRole::HandUp => 2, StageRole::Invited => 3 })
+            (name, c.packets, if c.direct { format!("{}, direct", c.state) } else { c.state.clone() }, c.muted, c.deaf, c.sharing, c.filming, match c.role { StageRole::Speaker => 0, StageRole::Audience => 1, StageRole::HandUp => 2, StageRole::Invited => 3 })
         });
         self.ui.set_in_call(call.is_some());
-        if let Some((n, s, m, d, sh, f, r)) = call {
+        if let Some((n, only, s, m, d, sh, f, r)) = call {
+            self.ui.set_voice_only(only);
             self.ui.set_call_name(n.into());
             self.ui.set_call_state(s.into());
             self.ui.set_muted(m);
@@ -158,7 +159,7 @@ impl App {
 
     fn row(&self, a: &Acc, c: &Channel) -> ChannelItem {
         let kind = match c.kind { ChannelKind::Text => 0, ChannelKind::Voice => 1, ChannelKind::Announcement => 2, ChannelKind::Forum => 3, ChannelKind::Thread => 4, ChannelKind::Link => 5, ChannelKind::Stage => 6, ChannelKind::Category => 10, _ => 20 };
-        ChannelItem { id: key(a.id, &c.id).into(), name: a.state.channel_name(c).into(), kind, unread: a.state.unread(c), mentions: a.state.mentions(&c.id) as i32, selected: self.channel.as_ref() == Some(&(a.id, c.id.clone())), presence: -1, ..Default::default() }
+        ChannelItem { id: key(a.id, &c.id).into(), name: a.state.channel_name(c).into(), kind, unread: a.state.unread(c), mentions: a.state.mentions(&c.id) as i32, selected: self.channel.as_ref() == Some(&(a.id, c.id.clone())), presence: -1, depth: c.depth as i32, ..Default::default() }
     }
 
     fn server_rows(&mut self, acc: u32, id: &str) -> Vec<ChannelItem> {
@@ -178,7 +179,7 @@ impl App {
                     let name = a.state.display_name(Some(id), &v.user);
                     let speaking = self.call.as_ref().is_some_and(|x| x.acc == acc && x.channel == c.id && x.speaking.contains(&v.user));
                     faces.push((out.len(), a.state.avatar(Some(id), &v.user)));
-                    out.push(ChannelItem { id: key(acc, &format!("user:{}", v.user)).into(), initials: initials(&name).into(), name: name.into(), kind: 30, presence: -1, speaking, muted: v.mute, deaf: v.deaf, live: v.stream, ..Default::default() });
+                    out.push(ChannelItem { id: key(acc, &format!("user:{}", v.user)).into(), initials: initials(&name).into(), name: name.into(), kind: 30, presence: -1, speaking, muted: v.mute, deaf: v.deaf, live: v.stream, depth: c.depth as i32, ..Default::default() });
                 }
             }
         }
@@ -226,7 +227,7 @@ impl App {
         let blocked: std::collections::HashSet<rl_core::Id> = a.state.users.values().filter(|u| u.relation == Relation::Blocked).map(|u| u.id.clone()).collect();
         let hash = !c.kind.is_private();
         let builtin = a.cfg.net.full();
-        let kind = if c.kind.has_voice() && builtin { match c.kind { ChannelKind::Voice => 1, ChannelKind::Stage => 6, _ => 20 } } else { 0 };
+        let kind = if c.kind == ChannelKind::Voice || c.kind.has_voice() && builtin { match c.kind { ChannelKind::Voice => 1, ChannelKind::Stage => 6, _ => 20 } } else { 0 };
         let mut msgs: Vec<(Message, i32)> = match &self.list {
             Some((_, l)) => l.iter().map(|m| (m.clone(), 0)).collect(),
             None => a.state.messages.get(&ch).map(|m| m.values().filter(|m| !blocked.contains(&m.author)).map(|m| (m.clone(), 0)).collect()).unwrap_or_default(),

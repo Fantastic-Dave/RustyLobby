@@ -6,7 +6,7 @@ use slint::{Model, ModelRc, VecModel};
 use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 /// Come with the app. The first two are on from the start, the others off until someone turns them on.
-const INCLUDED: [(&str, &[u8]); 4] = [("fluxer", include_bytes!(concat!(env!("OUT_DIR"), "/fluxer.wasm"))), ("stoat", include_bytes!(concat!(env!("OUT_DIR"), "/stoat.wasm"))), ("irc", include_bytes!(concat!(env!("OUT_DIR"), "/irc.wasm"))), ("chat-log", include_bytes!(concat!(env!("OUT_DIR"), "/logger.wasm")))];
+const INCLUDED: [(&str, &[u8]); 5] = [("fluxer", include_bytes!(concat!(env!("OUT_DIR"), "/fluxer.wasm"))), ("stoat", include_bytes!(concat!(env!("OUT_DIR"), "/stoat.wasm"))), ("irc", include_bytes!(concat!(env!("OUT_DIR"), "/irc.wasm"))), ("mumble", include_bytes!(concat!(env!("OUT_DIR"), "/mumble.wasm"))), ("chat-log", include_bytes!(concat!(env!("OUT_DIR"), "/logger.wasm")))];
 
 fn from_the_start(id: &str) -> bool { matches!(id, "fluxer" | "stoat") }
 
@@ -213,7 +213,7 @@ impl App {
         ui.set_plugin_fields(ModelRc::new(VecModel::from(if on { m.settings.iter().map(|f| row(f, set.get(&f.id).map(String::as_str).unwrap_or_default())).collect() } else { vec![] })));
         let mut b: Vec<PluginButton> = vec![];
         if on {
-            if m.network.is_some() { b.push(PluginButton { id: "account".into(), label: format!("Add an {} account", m.name).replace("an C", "a C").into(), ..Default::default() }) }
+            if m.network.is_some() { b.push(PluginButton { id: "account".into(), label: format!("Add {} {} account", if m.name.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" }, m.name).into(), ..Default::default() }) }
             b.extend(m.menus.iter().filter(|x| x.at == Place::Plugin).map(|x| PluginButton { id: format!("menu:{}", x.id).into(), label: x.label.as_str().into(), danger: x.danger }));
             if m.permissions.files { b.push(PluginButton { id: "files".into(), label: if cfg!(target_os = "android") { "Save a copy of its files" } else { "Open its folder" }.into(), ..Default::default() }) }
         }
@@ -339,6 +339,35 @@ impl App {
                 }
                 Err(e) => x.toast(&e),
             }
+        }))
+    }
+
+    /// A server whose certificate nobody vouches for, or that shows another one than before.
+    pub fn ask_trust(&mut self, acc: u32, print: &str, changed: bool) {
+        let Some(a) = self.acc(acc) else { return };
+        let now: Values = serde_json::from_str(&a.cfg.token).unwrap_or_default();
+        let host = now.get("server").cloned().unwrap_or_default();
+        let shown = print.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).to_uppercase()).collect::<Vec<_>>().join(" ");
+        let (title, text) = if changed {
+            (format!("{host} has changed"), format!("It shows another certificate than the one you trusted. Its owner may have made a new one, or someone is in between and could listen in and read your password. Ask the owner before you go on.
+
+Its fingerprint is now:
+{shown}"))
+        } else {
+            (format!("Trust {host}?"), format!("This server made its own certificate, as many do, so nobody can vouch for it. If the owner can tell you its fingerprint, compare it. After this the app accepts only this one.
+
+{shown}"))
+        };
+        let print = print.to_string();
+        self.open_form(&title, &text, if changed { "Trust the new one" } else { "Trust it" }, changed, &[], Box::new(move |x, _| {
+            let Some(a) = x.acc_mut(acc) else { return };
+            // Whatever changed meanwhile stays.
+            let mut v: Values = serde_json::from_str(&a.cfg.token).unwrap_or_default();
+            v.insert("pin".into(), print);
+            a.cfg.token = serde_json::to_string(&v).unwrap_or_default();
+            a.fresh = true;
+            x.save_accounts();
+            x.reconnect(acc)
         }))
     }
 
@@ -474,9 +503,9 @@ mod tests {
     #[test]
     fn the_included_ones_are_sound_and_ask_first() {
         let k = known(&[]);
-        assert_eq!(k.iter().map(|k| k.manifest.id.as_str()).collect::<Vec<_>>(), ["fluxer", "stoat", "irc", "chat-log"]);
+        assert_eq!(k.iter().map(|k| k.manifest.id.as_str()).collect::<Vec<_>>(), ["fluxer", "stoat", "irc", "mumble", "chat-log"]);
         // Fluxer and Stoat are there from the start, and nothing else is.
-        assert_eq!(k.iter().map(|x| agreed(x, &choice_of(&[], &x.manifest.id))).collect::<Vec<_>>(), [true, true, false, false]);
+        assert_eq!(k.iter().map(|x| agreed(x, &choice_of(&[], &x.manifest.id))).collect::<Vec<_>>(), [true, true, false, false, false]);
         assert!(!agreed(&k[0], &choice_of(&[PluginChoice { id: "fluxer".into(), ..Default::default() }], "fluxer")), "off stays off");
         for x in &k[2..] {
             let c = PluginChoice { id: x.manifest.id.clone(), on: true, ..Default::default() };
@@ -508,6 +537,15 @@ mod tests {
     fn plugin_text_is_always_valid() {
         use rl_core::plugin::api::Span;
         let s = |t: &str| Span { text: t.into(), bold: true, italic: true, underline: true, strike: true, mono: false, colour: Some("#112233".into()) };
+        // Marks that aren't understood would show up as they are.
+        for t in ["Welcome!", "(x)", "a", "one <b>", "..."] {
+            let plain = |t: &str| Span { text: t.into(), ..Default::default() };
+            for one in [Span { bold: true, ..plain(t) }, Span { italic: true, ..plain(t) }, Span { bold: true, underline: true, strike: true, ..plain(t) }] {
+                let m = spans(&[plain("left"), one.clone(), one, plain("right")], 0x313338, true);
+                let d = format!("{:?}", slint::StyledText::from_markdown(&m).unwrap());
+                assert!(!d.contains('*') && !d.contains("~~"), "{m}: {d}");
+            }
+        }
         for t in ["**x** _y_", "a", " lead", "    art  |  art", "see https://a.com/b_c?x=1&y=2 now", "`code`", "<font>", "1. x", "# x", "\\", "\u{200b}", "   "] {
             for l in [vec![s(t)], vec![s(t), s(t)], vec![Span { text: t.into(), ..Default::default() }, s(t), Span { text: t.into(), mono: true, ..Default::default() }]] {
                 let m = spans(&l, 0x313338, true);

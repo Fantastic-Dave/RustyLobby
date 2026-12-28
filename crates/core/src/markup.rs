@@ -125,13 +125,16 @@ pub fn spans(l: &[crate::plugin::api::Span], colour: &dyn Fn(&str) -> Option<Str
         let c = s.colour.as_deref().and_then(colour);
         if let Some(c) = &c { out.push_str(&format!("<font color=\"{c}\">")) }
         let marks: Vec<(&str, &str)> = [(s.bold, "**", "**"), (s.italic, "*", "*"), (s.strike, "~~", "~~"), (s.underline, "<u>", "</u>")].into_iter().filter(|m| m.0).map(|m| (m.1, m.2)).collect();
+        // Next to a sign, such as a full stop, a mark only counts beside a space or another sign.
+        let sign = |c: Option<char>| marks.len() > 1 || c.is_some_and(|c| !c.is_alphanumeric());
+        if !marks.is_empty() && sign(body.chars().next()) { out.push_str("<u></u>") }
         for m in &marks { out.push_str(m.0) }
         if s.mono { code(body, &mut out) } else { plain_links(body, &mut out) }
         for m in marks.iter().rev() { out.push_str(m.1) }
         if c.is_some() { out.push_str("</font>") }
         escape(&t[at + body.len()..], &mut out);
         // Two marked stretches side by side would run into each other.
-        if !marks.is_empty() { out.push('\u{200b}') }
+        if !marks.is_empty() { out.push_str(if sign(body.chars().last()) { "<u></u>" } else { "\u{200b}" }) }
     }
     out
 }
