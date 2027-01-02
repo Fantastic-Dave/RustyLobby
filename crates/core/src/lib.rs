@@ -27,6 +27,9 @@ static RT: std::sync::OnceLock<tokio::runtime::Handle> = std::sync::OnceLock::ne
 pub fn use_runtime(h: tokio::runtime::Handle) { let _ = RT.set(h); }
 
 pub(crate) fn runtime() -> &'static tokio::runtime::Handle {
+    // Each test has a runtime that ends with it, and would take the others' connections along.
+    #[cfg(test)]
+    RT.get_or_init(|| Box::leak(Box::new(tokio::runtime::Runtime::new().unwrap())).handle().clone());
     RT.get_or_init(|| tokio::runtime::Handle::try_current().expect("use_runtime comes first"))
 }
 
