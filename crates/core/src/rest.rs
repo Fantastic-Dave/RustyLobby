@@ -109,7 +109,16 @@ fn build(tag: &str, redirect: reqwest::redirect::Policy) -> reqwest::Client {
 }
 
 pub(crate) fn part(f: crate::FilePart) -> Result<reqwest::multipart::Part> {
-    reqwest::multipart::Part::bytes(f.data).file_name(f.name).mime_str(&f.mime).map_err(ApiError::from)
+    let (size, data, sent) = (f.data.len() as u64, f.data, f.sent);
+    sent.store(0, std::sync::atomic::Ordering::Relaxed);
+    // In pieces, so there's progress to show.
+    let pieces = futures_util::stream::iter((0..size as usize).step_by(64 << 10).map(move |at| {
+        let p = data.slice(at..(at + (64 << 10)).min(data.len()));
+        sent.fetch_add(p.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok::<_, std::convert::Infallible>(p)
+    }));
+    let name = if f.spoiler { format!("SPOILER_{}", f.name) } else { f.name };
+    reqwest::multipart::Part::stream_with_length(reqwest::Body::wrap_stream(pieces), size).file_name(name).mime_str(&f.mime).map_err(ApiError::from)
 }
 
 /// Sends, waiting out rate limits. Forms with files can't be repeated and are tried once.

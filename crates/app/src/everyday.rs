@@ -30,7 +30,7 @@ const KEYS: &[(&str, &str, &str, &str)] = &[
     ("ctrl /", "keys", "Ctrl + /", "This list"),
 ];
 /// Handled where you type, so only listed here.
-const MORE: [(&str, &str); 4] = [("Up", "Edit your last message, when you haven't typed anything"), ("Enter", "Send"), ("Shift + Enter", "New line"), ("Esc", "Close what's open, or go back")];
+const MORE: [(&str, &str); 5] = [("Up", "Edit your last message, when you haven't typed anything"), ("Ctrl + V", "Paste, also a picture or files you copied"), ("Enter", "Send"), ("Shift + Enter", "New line"), ("Esc", "Close what's open, or go back")];
 
 /// What a key press does, if anything.
 pub fn shortcut(text: &str, ctrl: bool, alt: bool, shift: bool) -> Option<&'static str> {
@@ -424,7 +424,7 @@ impl App {
     /// For news that isn't a message.
     pub fn tell(&self, title: &str, text: &str) {
         let s = &self.store.data;
-        if s.notifications && !s.notices.quiet_at(minute()) { platform::notify(title, if s.notices.hide { "" } else { text }) }
+        if s.notifications && !s.notices.quiet_at(minute()) { platform::notify(title, if s.notices.hide { "" } else { text }, "") }
     }
 }
 

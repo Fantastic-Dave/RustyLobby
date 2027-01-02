@@ -22,6 +22,16 @@ pub struct Pics {
 }
 
 pub struct Decoded(SharedPixelBuffer<Rgba8Pixel>);
+impl Decoded { pub fn image(self) -> Image { Image::from_rgba8(self.0) } }
+
+/// Plain http only from a server at home.
+fn allowed(url: &str) -> bool { url.starts_with("https://") || url.starts_with("http://192.168.") || url.starts_with("http://127.0.0.1") }
+
+/// Whether an address looks like the picture itself, not a page about it.
+pub fn picture_link(u: &str) -> bool {
+    let p = u.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].iter().any(|e| p.ends_with(e))
+}
 
 impl Pics {
     pub fn new(http: reqwest::Client) -> Self {
@@ -31,6 +41,8 @@ impl Pics {
     /// For a new route. Pictures already here stay, and what was loading is asked for again.
     pub fn set_client(&mut self, http: reqwest::Client) { self.http = http; self.map.retain(|_, p| matches!(p, Pic::Ready { .. })) }
 
+    pub fn client(&self) -> reqwest::Client { self.http.clone() }
+
     /// The picture if it's here. Otherwise starts fetching it, at most `max` pixels on its long side.
     pub fn get(&mut self, url: &str, max: u32) -> Option<Image> {
         self.clock += 1;
@@ -39,7 +51,7 @@ impl Pics {
             Some(_) => return None,
             None => {}
         }
-        if !url.starts_with("https://") && !url.starts_with("http://192.168.") && !url.starts_with("http://127.0.0.1") { return None }
+        if !allowed(url) { return None }
         self.map.insert(url.into(), Pic::Loading);
         let (http, slots, url) = (self.http.clone(), self.slots.clone(), url.to_string());
         crate::app::go(async move {
@@ -76,15 +88,25 @@ impl Pics {
     }
 }
 
-async fn fetch(http: &reqwest::Client, url: &str, max: u32) -> Option<Decoded> {
+pub async fn fetch(http: &reqwest::Client, url: &str, max: u32) -> Option<Decoded> {
+    let (data, _) = get(http, url, MAX_DOWNLOAD).await?;
+    tokio::task::spawn_blocking(move || decode(&data, max)).await.ok()?
+}
+
+/// The file as it is, with what its server says it is.
+pub async fn download(http: &reqwest::Client, url: &str) -> Option<(Vec<u8>, String)> { get(http, url, 100 << 20).await }
+
+async fn get(http: &reqwest::Client, url: &str, most: usize) -> Option<(Vec<u8>, String)> {
+    if !allowed(url) { return None }
     let mut res = http.get(url).send().await.ok()?.error_for_status().ok()?;
-    if res.content_length().is_some_and(|l| l as usize > MAX_DOWNLOAD) { return None }
+    if res.content_length().is_some_and(|l| l as usize > most) { return None }
+    let mime = res.headers().get("content-type").and_then(|v| v.to_str().ok()).map_or("application/octet-stream", |v| v.split(';').next().unwrap_or_default().trim()).to_string();
     let mut data = vec![];
     while let Some(c) = res.chunk().await.ok()? {
         data.extend_from_slice(&c);
-        if data.len() > MAX_DOWNLOAD { return None }
+        if data.len() > most { return None }
     }
-    tokio::task::spawn_blocking(move || decode(&data, max)).await.ok()?
+    Some((data, mime))
 }
 
 pub fn decode(data: &[u8], max: u32) -> Option<Decoded> {

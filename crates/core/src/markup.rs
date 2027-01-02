@@ -42,7 +42,15 @@ pub fn escape(s: &str, out: &mut String) {
     }
 }
 
-pub fn blocks(src: &str, names: &dyn Names, reveal: bool) -> Vec<Block> {
+/// Which spoilers are open, by their place in the message. Counts them on the way.
+struct Open<'a>(&'a dyn Fn(usize) -> bool, std::cell::Cell<usize>);
+
+/// What a covered spoiler links to, followed by its place.
+pub const SPOILER: &str = "spoiler:";
+
+/// `open` is asked about each spoiler by its place, starting with 0.
+pub fn blocks(src: &str, names: &dyn Names, open: &dyn Fn(usize) -> bool) -> Vec<Block> {
+    let reveal = &Open(open, Default::default());
     let mut out: Vec<Block> = vec![];
     let mut rest = src;
     while let Some(i) = rest.find("```") {
@@ -61,7 +69,7 @@ pub fn blocks(src: &str, names: &dyn Names, reveal: bool) -> Vec<Block> {
     out
 }
 
-fn lines(src: &str, names: &dyn Names, reveal: bool, out: &mut Vec<Block>) {
+fn lines(src: &str, names: &dyn Names, reveal: &Open, out: &mut Vec<Block>) {
     let src = src.trim_end_matches('\n');
     if src.is_empty() { return }
     let mut quote_rest = false;
@@ -94,7 +102,7 @@ fn lines(src: &str, names: &dyn Names, reveal: bool, out: &mut Vec<Block>) {
     if let Some((k, t)) = pending { push(k, &t, names, reveal, out) }
 }
 
-fn push(kind: Kind, text: &str, names: &dyn Names, reveal: bool, out: &mut Vec<Block>) {
+fn push(kind: Kind, text: &str, names: &dyn Names, reveal: &Open, out: &mut Vec<Block>) {
     if text.trim().is_empty() { return }
     // Four leading spaces would turn a line into a markdown code block.
     let text: Vec<String> = text.trim_matches('\n').split('\n').map(|l| { let t = l.trim_start(); format!("{}{t}", "\u{a0}".repeat(l.chars().count() - t.chars().count())) }).collect();
@@ -157,7 +165,7 @@ fn plain_links(t: &str, out: &mut String) {
 
 const PAIRS: [(&str, &str, &str); 7] = [("***", "***", "***"), ("**", "**", "**"), ("__", "<u>", "</u>"), ("~~", "~~", "~~"), ("||", "", ""), ("*", "*", "*"), ("_", "*", "*")];
 
-fn inline(src: &str, names: &dyn Names, reveal: bool, out: &mut String, depth: u8) {
+fn inline(src: &str, names: &dyn Names, reveal: &Open, out: &mut String, depth: u8) {
     let mut plain = String::new();
     let mut i = 0;
     let flush = |plain: &mut String, out: &mut String| { escape(plain, out); plain.clear() };
@@ -203,7 +211,9 @@ fn inline(src: &str, names: &dyn Names, reveal: bool, out: &mut String, depth: u
             if let Some((m, open, close, text)) = hit {
                 flush(&mut plain, out);
                 if m == "||" {
-                    if reveal { inline(text, names, reveal, out, depth + 1) } else { out.extend(text.chars().take(24).map(|c| if c == ' ' { ' ' } else { '█' })) }
+                    let n = reveal.1.replace(reveal.1.get() + 1);
+                    // No spaces, as the cover would then show how long each word is.
+                    if reveal.0(n) { inline(text, names, reveal, out, depth + 1) } else { out.push_str(&format!("[{}](<{SPOILER}{n}>)", "█".repeat(text.chars().count().clamp(3, 24)))) }
                 } else {
                     // Markdown needs a gap between a closing marker and a letter; a zero-width one does.
                     out.push_str(open);
@@ -340,7 +350,7 @@ pub fn only_emoji(src: &str) -> Vec<String> {
 
 /// One line of plain text for replies and notifications.
 pub fn preview(src: &str, names: &dyn Names) -> String {
-    let md: String = blocks(src, names, false).into_iter().map(|b| b.text).collect::<Vec<_>>().join(" ");
+    let md: String = blocks(src, names, &|_| false).into_iter().map(|b| b.text).collect::<Vec<_>>().join(" ");
     let mut out = String::new();
     let mut tag = false;
     let mut it = md.chars().peekable();
@@ -372,7 +382,7 @@ mod tests {
         fn emoji(&self, _: &str) -> Option<String> { None }
         fn mention_colour(&self) -> String { "#5865f2".into() }
     }
-    fn one(s: &str) -> String { blocks(s, &N, false).into_iter().map(|b| b.text).collect::<Vec<_>>().join("|") }
+    fn one(s: &str) -> String { blocks(s, &N, &|_| false).into_iter().map(|b| b.text).collect::<Vec<_>>().join("|") }
 
     #[test]
     fn formatting() {
@@ -393,7 +403,7 @@ mod tests {
     }
     #[test]
     fn blocks_split() {
-        let b = blocks("# Title\n> q1\n> q2\ntext\n```rust\nfn x() {}\n```\nafter", &N, false);
+        let b = blocks("# Title\n> q1\n> q2\ntext\n```rust\nfn x() {}\n```\nafter", &N, &|_| false);
         let k: Vec<Kind> = b.iter().map(|b| b.kind).collect();
         assert_eq!(k, [Kind::Heading(1), Kind::Quote, Kind::Text, Kind::Code, Kind::Text]);
         assert_eq!(b[3].text, "fn x() {}");
@@ -401,7 +411,11 @@ mod tests {
     #[test]
     fn spoilers_hide_until_opened() {
         assert!(!one("||secret||").contains("secret"));
-        assert!(blocks("||secret||", &N, true)[0].text.contains("secret"));
+        assert!(blocks("||secret||", &N, &|_| true)[0].text.contains("secret"));
+        // One at a time, counted across lines and quotes.
+        let t: String = blocks("||one|| x\n> ||two||\n# ||three **b**||", &N, &|n| n == 1).into_iter().map(|b| b.text).collect();
+        assert!(t.contains("two") && !t.contains("one") && !t.contains("three") && t.contains("(<spoiler:0>)") && t.contains("(<spoiler:2>)"), "{t}");
+        assert_eq!(preview("it was ||the butler||", &N), "it was ██████████");
     }
     #[test]
     fn emoji_only() {
@@ -414,6 +428,6 @@ mod tests {
     }
     #[test]
     fn odd_input_never_panics() {
-        for s in ["```", "**", "||||", "<@", "[](", "\\", "é**é", "<:x:>", ":::::", "https://", "`` ` ``", "***a", "> ", ">>> "] { blocks(s, &N, true); preview(s, &N); only_emoji(s); }
+        for s in ["```", "**", "||||", "<@", "[](", "\\", "é**é", "<:x:>", ":::::", "https://", "`` ` ``", "***a", "> ", ">>> "] { blocks(s, &N, &|_| true); preview(s, &N); only_emoji(s); }
     }
 }

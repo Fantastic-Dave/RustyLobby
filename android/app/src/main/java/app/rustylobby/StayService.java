@@ -54,7 +54,7 @@ public class StayService extends Service {
         Networks.watch(this);
         int r = nativeWatch(getFilesDir().getPath(), key);
         // After a restart of the phone nobody has unlocked the app yet, and messages would just stop.
-        if (r == 2) show(this, getString(R.string.app_name), getString(R.string.open_me));
+        if (r == 2) show(this, getString(R.string.app_name), getString(R.string.open_me), "");
         if (r != 1) stopSelf();
     }
 
@@ -88,13 +88,17 @@ public class StayService extends Service {
 
     private static int last = 99;
 
-    static synchronized void show(Context c, String title, String body) {
-        PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
+    /** `at`: the message it's about, which a tap opens. */
+    static synchronized void show(Context c, String title, String body, String at) {
+        last = 100 + (last - 99) % 40;
+        Intent i = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if (!at.isEmpty()) i.putExtra("open", at);
+        // Its own number, or Android would give every notification the same place to go.
+        PendingIntent open = PendingIntent.getActivity(c, last, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         // What a message says stays off the lock screen unless the person allows that in Android's settings.
         Notification hidden = new Notification.Builder(c, "messages").setSmallIcon(R.drawable.ic_note).setContentTitle(c.getString(R.string.new_message)).build();
         Notification n = new Notification.Builder(c, "messages").setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(body)
             .setStyle(new Notification.BigTextStyle().bigText(body)).setContentIntent(open).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden).build();
-        last = 100 + (last - 99) % 40;
         // Hidden without a word if the person turned notifications off.
         c.getSystemService(NotificationManager.class).notify(last, n);
     }
@@ -102,7 +106,7 @@ public class StayService extends Service {
     // Called from Rust, by the same names as on the window.
     byte[] seal(byte[] d) { return Keys.seal(d); }
     byte[] unseal(byte[] d) { return Keys.unseal(d); }
-    void notifyMessage(String title, String body) { show(this, title, body); }
+    void notifyMessage(String title, String body, String at) { show(this, title, body, at); }
 
     @Override public void onDestroy() { nativeUnwatch(); super.onDestroy(); }
 

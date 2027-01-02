@@ -135,6 +135,10 @@ impl Account {
                 if let Some(b) = before { path += &format!("&before={}", seg(&b)) }
                 return Ok(self.page(&p, &rest.get(&path).await?, limit));
             }
+            Call::Around { channel, id, limit } => {
+                let v = rest.get(&format!("/channels/{}/messages?limit={limit}&around={}", seg(&channel), seg(&id))).await?;
+                return Ok(self.page(&p, &v, 0));
+            }
             Call::Pins { channel } => {
                 let v = rest.get(&format!("/channels/{}/messages/pins?limit=50", seg(&channel))).await?;
                 return Ok(self.page(&p, &Value::Array(arr(&v["items"]).iter().map(|i| i["message"].clone()).collect()), usize::MAX));
@@ -151,7 +155,7 @@ impl Account {
                     if !ping_reply { body["allowed_mentions"] = json!({"replied_user": false, "parse": ["users", "roles", "everyone"]}) }
                 }
                 let body = if files.is_empty() { Body::Json(body) } else {
-                    body["attachments"] = Value::Array(files.iter().enumerate().map(|(i, f)| json!({"id": i, "filename": f.name})).collect());
+                    body["attachments"] = Value::Array(files.iter().enumerate().map(|(i, f)| if f.spoiler { json!({"id": i, "filename": f.name, "flags": 8}) } else { json!({"id": i, "filename": f.name}) }).collect());
                     Body::Form { fields: vec![("payload_json".into(), body.to_string())], files: files.iter().enumerate().map(|(i, f)| (format!("files[{i}]"), f.id)).collect() }
                 };
                 let v = rest.send("POST", &format!("/channels/{}/messages", seg(&channel)), &[], Some(body)).await?;

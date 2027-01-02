@@ -235,9 +235,10 @@ impl App {
         let kind = if c.kind == ChannelKind::Voice || c.kind.has_voice() && builtin { match c.kind { ChannelKind::Voice => 1, ChannelKind::Stage => 6, _ => 20 } } else { 0 };
         let mut msgs: Vec<(Message, i32)> = match &self.list {
             Some((_, l)) => l.iter().map(|m| (m.clone(), 0)).collect(),
-            None => a.state.messages.get(&ch).map(|m| m.values().filter(|m| !blocked.contains(&m.author)).map(|m| (m.clone(), 0)).collect()).unwrap_or_default(),
+            None => a.state.messages.get(&ch).map(|m| m.range(self.stretch(acc, &ch)).map(|m| m.1).filter(|m| !blocked.contains(&m.author)).map(|m| (m.clone(), 0)).collect()).unwrap_or_default(),
         };
-        if self.list.is_none() { msgs.extend(self.pending.iter().filter(|p| p.channel.0 == acc && p.channel.1 == ch).map(|p| (p.msg.clone(), if p.failed { 2 } else { 1 }))) }
+        let past = self.in_past();
+        if self.list.is_none() && !past { msgs.extend(self.pending.iter().filter(|p| p.channel.0 == acc && p.channel.1 == ch).map(|p| (p.msg.clone(), if p.failed { 2 } else { 1 }))) }
         let typing = a.state.typing_names(&ch);
         let forum = c.kind == ChannelKind::Forum;
         let threads: Vec<ChannelItem> = if forum { a.state.threads(&ch).into_iter().map(|t| self.row(a, t)).collect() } else { vec![] };
@@ -252,7 +253,7 @@ impl App {
         self.ui.set_empty_text(if self.list.is_some() { "Nothing found." } else if forum && threads.is_empty() { "No active posts." } else if forum { "" } else { "No messages yet. Say hello." }.into());
         self.ui.set_typing(match typing.as_slice() { [] => String::new(), [a] => format!("{a} is typing…"), [a, b] => format!("{a} and {b} are typing…"), _ => "Several people are typing…".into() }.into());
         if !typing.is_empty() { slint::Timer::single_shot(std::time::Duration::from_secs(9), || crate::app::with(|a| a.render_chat())) }
-        self.ui.set_files(model(self.files.iter().map(|f| format!("{}  ·  {}", f.name, size(f.data.len() as u64)).into()).collect()));
+        self.ui.set_past(past);
         let context = match &self.context {
             Some(Context::Edit(_)) => "Editing your message".to_string(),
             Some(Context::Reply(id)) => format!("Replying to {}", msgs.iter().find(|m| m.0.id == *id).map(|m| self.author(acc, server.as_deref(), &m.0)).unwrap_or_default()),
@@ -306,11 +307,16 @@ impl App {
             (name, markup::preview(text, &Look { state: st, server, accent: 0 }))
         }).unwrap_or_default();
         let open = self.reveal.contains(&m.id);
+        let bare = |n: usize, f: bool| open || self.reveal.contains(&format!("{}#{}{n}", m.id, if f { "f" } else { "" }));
+        let (target, results) = (self.target.as_ref() == Some(&m.id), self.list.is_some());
+        let sent = if state == 1 && !m.attachments.is_empty() { self.pending.iter().find(|p| p.msg.id == m.id).map_or(-1.0, |p| App::progress(&p.files)) } else { -1.0 };
         let load = self.store.data.load_images;
 
         // Cached rows are reused whole, so unchanged messages cost nothing to repaint.
         let mut h = DefaultHasher::new();
         (m, &author, colour, state, head, &day, fresh, &reply, open, load, (room as u32) / 40).hash(&mut h);
+        (target, results, (sent * 200.0) as i32).hash(&mut h);
+        for k in self.reveal.iter().filter(|k| k.starts_with(&m.id)) { k.len().hash(&mut h); k.as_bytes().iter().map(|b| *b as u64).sum::<u64>().hash(&mut h) }
         let urls = m.attachments.iter().filter_map(|a| a.preview.as_ref()).chain(m.embeds.iter().filter_map(|e| e.image.as_ref())).chain(m.reactions.iter().filter_map(|r| r.image.as_ref())).chain(avatar.as_ref());
         for u in urls { self.pics.ready(u).hash(&mut h) }
         let big: Vec<String> = markup::only_emoji(&m.content);
@@ -330,7 +336,7 @@ impl App {
         } else if m.system.is_some() && self.acc(acc).is_some_and(|a| !a.cfg.net.full()) {
             vec![BlockItem { kind: 0, rich: StyledText::from_plain_text(text), code: "".into() }]
         } else if big.is_empty() || base.is_empty() {
-            markup::blocks(text, &look, open).into_iter().map(|b| match b.kind {
+            markup::blocks(text, &look, &|n| bare(n, false)).into_iter().map(|b| match b.kind {
                 Kind::Code => BlockItem { kind: 2, code: b.text.into(), rich: StyledText::default() },
                 k => BlockItem { kind: match k { Kind::Quote => 1, Kind::Heading(n) => 2 + n as i32, _ => 0 }, rich: md(&b.text), code: "".into() },
             }).collect()
@@ -338,9 +344,10 @@ impl App {
         // An image link that's shown as a picture doesn't need its address too.
         if m.embeds.len() == 1 && m.embeds[0].image.is_some() && m.embeds[0].title.is_empty() && m.embeds[0].text.is_empty() && text.starts_with("http") && !text.contains(char::is_whitespace) { blocks.clear() }
         let bot = st.users.get(&m.author).is_some_and(|u| u.bot) || m.author_name.is_some();
-        let bodies: Vec<String> = m.embeds.iter().map(|e| markup::blocks(&e.text, &look, true).into_iter().map(|b| b.text).collect::<Vec<_>>().join("  \n")).collect();
+        let bodies: Vec<String> = m.embeds.iter().map(|e| markup::blocks(&e.text, &look, &|_| true).into_iter().map(|b| b.text).collect::<Vec<_>>().join("  \n")).collect();
         let ping = m.author != me && (m.mention_all || m.mentions.contains(&me));
 
+        let covered: Vec<bool> = m.attachments.iter().enumerate().map(|(n, f)| f.spoiler && !bare(n, true)).collect();
         let mut media = vec![];
         for e in &big {
             let u = base.replace("{id}", e);
@@ -348,21 +355,24 @@ impl App {
             media.push(MediaItem { pic, ready, w: 48.0, h: 48.0, ..Default::default() });
         }
         let mut files = vec![];
-        for f in &m.attachments {
-            if f.kind == MediaKind::Image {
+        for (n, f) in m.attachments.iter().enumerate() {
+            if f.kind == MediaKind::Image && covered[n] {
+                let (w, h) = fit(f.width, f.height, room, 360.0);
+                media.push(MediaItem { w, h, cover: format!("f{n}").into(), label: "Spoiler. Tap to see it.".into(), ..Default::default() });
+            } else if f.kind == MediaKind::Image {
                 let (w, h) = fit(f.width, f.height, room, 360.0);
                 let (pic, ready) = if load { self.pic(f.preview.as_deref(), 960) } else { Default::default() };
-                media.push(MediaItem { pic, ready, w, h, url: f.url.as_str().into(), label: if load { "Loading picture…".into() } else { format!("{} ({})", f.name, size(f.size)).into() } });
+                media.push(MediaItem { pic, ready, w, h, url: f.url.as_str().into(), label: if load { "Loading picture…".into() } else { format!("{} ({})", f.name, size(f.size)).into() }, ..Default::default() });
             } else {
                 let what = match f.kind { MediaKind::Video => "Video", MediaKind::Audio => "Audio", _ => "File" };
-                files.push(FileItem { name: f.name.as_str().into(), note: format!("{what}, {}", size(f.size)).into(), url: f.url.as_str().into() });
+                files.push(FileItem { name: f.name.as_str().into(), note: if f.spoiler { format!("{what}, {}, spoiler", size(f.size)) } else { format!("{what}, {}", size(f.size)) }.into(), url: f.url.as_str().into() });
             }
         }
         let embeds = m.embeds.iter().zip(bodies).map(|(e, body)| {
             let (pic, has) = if load { self.pic(e.image.as_deref(), 800) } else { Default::default() };
             let (w, h) = fit(e.width, e.height, room - 24.0, 260.0);
             let colour = e.colour.as_deref().and_then(|c| theme::readable(c, pal.card, pal.dark)).unwrap_or(pal.accent);
-            EmbedItem { site: e.site.as_str().into(), title: e.title.as_str().into(), url: e.url.clone().unwrap_or_default().into(), has_body: !body.is_empty(), body: md(&body), pic, has_pic: has, w, h, colour: rgb(colour) }
+            EmbedItem { picture: e.title.is_empty().then(|| e.image.clone()).flatten().unwrap_or_default().into(), site: e.site.as_str().into(), title: e.title.as_str().into(), url: e.url.clone().unwrap_or_default().into(), has_body: !body.is_empty(), body: md(&body), pic, has_pic: has, w, h, colour: rgb(colour) }
         }).collect();
         let reacts = m.reactions.iter().map(|r| { let (pic, has) = self.pic(r.image.as_deref(), 48); // Some arrive without the mark that asks for colour, such as a plain ❤.
             let text = emojis::get(&r.text).map_or(r.text.as_str(), |e| e.as_str()); ReactItem { key: r.key.as_str().into(), text: text.into(), pic, has_pic: has, count: r.count as i32, me: r.me } }).collect();
@@ -376,7 +386,7 @@ impl App {
         }).unwrap_or_else(|| (String::new(), String::new(), vec![]));
         let item = MsgItem {
             id: m.id.as_str().into(), initials: initials(&author).into(), author: author.into(), author_id: if m.author_name.is_some() { "".into() } else { key(acc, &m.author).into() }, colour: rgb(colour), avatar: av, has_avatar: has,
-            time: time.into(), day: day.into(), head, system: m.system.is_some(), fresh, reply_name: reply.0.into(), reply_text: reply.1.into(),
+            time: time.into(), day: day.into(), head, system: m.system.is_some(), fresh, reply_id: m.replies.first().map(|r| r.id.clone()).unwrap_or_default().into(), target, jump: results, sent, reply_name: reply.0.into(), reply_text: reply.1.into(),
             blocks: model(blocks), media: model(media), files: model(files), embeds: model(embeds), reacts: model(reacts),
             poll: poll.into(), poll_note: note.into(), answers: model(answers), thread: m.thread.as_ref().map(|t| key(acc, t)).unwrap_or_default().into(),
             edited: m.edited, pinned: m.pinned, ping, state, bot, open,
@@ -531,8 +541,8 @@ mod tests {
     fn every_escaped_message_is_valid_markdown() {
         let st = State::default();
         let look = Look { state: &st, server: None, accent: 0x5865f2 };
-        for s in ["a *b* **c** ~~d~~ __e__ `f`", "1. not a list\n2. two", "<@1> <#2> <t:1700000000:R>", "&amp; <b> [x] (y) \\ | $ ^", "https://a.com/b_c?d=e&f=g", "***both***", "**a*b**c*", "line\n\n\nline", "    indented", "+ plus\n= eq", "__**x**__", "`` a`b ``", "**bold**text", "a\u{e541}b"] {
-            for b in markup::blocks(s, &look, true) {
+        for s in ["a *b* **c** ~~d~~ __e__ `f`", "1. not a list\n2. two", "<@1> <#2> <t:1700000000:R>", "&amp; <b> [x] (y) \\ | $ ^", "https://a.com/b_c?d=e&f=g", "***both***", "**a*b**c*", "line\n\n\nline", "    indented", "+ plus\n= eq", "__**x**__", "`` a`b ``", "**bold**text", "||one|| *||two||* **||a b||**", "a\u{e541}b"] {
+            for b in markup::blocks(s, &look, &|_| false) {
                 if b.kind != Kind::Code { assert!(StyledText::from_markdown(&b.text).is_ok(), "{s:?} -> {:?}: {:?}", b.text, StyledText::from_markdown(&b.text).err()) }
             }
         }

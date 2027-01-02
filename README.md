@@ -27,6 +27,8 @@ Everything is on the [releases page](https://github.com/Fantastic-Dave/RustyLobb
 - Fluxer's direct (peer-to-peer) calls. The app asks first, because the others can see your IP address.
 - A quick switcher for servers, channels and people (Ctrl+K, or the magnifier above the channel list), and [keyboard shortcuts](#keyboard-shortcuts).
 - Mute a server or channel for a while or for good, or hear about every message in it. Words of your own that always notify, quiet hours, and notifications that don't say what was written. This is kept in the app and works on every network.
+- Pictures open in the app, with zoom, the next and previous ones, and saving. Paste or drop files to attach them, see them before they go out, cover them as spoilers, and watch the upload.
+- Spoilers and covered pictures open one at a time. Jump from an answer, pin or search result to where it was said, read on from there, and go back to the newest. Clicking a notification opens its conversation.
 - Unfinished messages stay in their channel, also after a restart.
 - Notifications after the window is closed. Android runs a small service for this, and desktops keep an icon near the clock.
 - 11 themes in the style of Discord, and 12 seasonal looks that change by date. Settings has a switch to turn them off.
@@ -58,6 +60,7 @@ Only add others from people you trust. [How to write one](docs/PLUGINS.md).
 | Ctrl+Alt+Up, Ctrl+Alt+Down | Server above or below |
 | Alt+Left, Alt+Right | Back and forward |
 | Up, in an empty box | Edit your last message |
+| Ctrl+V | Paste text, or attach a picture or files you copied |
 | Ctrl+E, Ctrl+Shift+U | Emoji, attach a file |
 | Ctrl+Shift+M, Ctrl+Shift+D | Mute and deafen yourself in a call |
 | Ctrl+comma, Ctrl+plus, Ctrl+minus | Settings, text size |

@@ -1,7 +1,7 @@
 import { ScrollView, ListView, AboutSlint } from "std-widgets.slint";
 import { Theme, Icon, IconButton, Btn, Avatar, Badge, Field, Toggle, PersonItem, PersonRow, Header, Section, Particles, FormField, FieldRow } from "common.slint";
-import { MessageList, Composer, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip } from "chat.slint";
-export { Theme, PersonItem, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip, FormField }
+import { MessageList, Composer, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip, FileRow } from "chat.slint";
+export { Theme, PersonItem, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip, FileRow, FormField }
 
 export struct ServerItem { key: string, name: string, initials: string, icon: image, has-icon: bool, net: string, net-name: string, net-colour: color, unread: bool, mentions: int, selected: bool, offline: bool }
 // kind: 0 text, 1 voice, 2 announcement, 3 forum, 4 thread, 5 link, 6 stage, 10 category, 20 private, 30 someone in voice
@@ -129,6 +129,76 @@ component Tile inherits Rectangle {
     Rectangle { border-radius: 12px; border-width: p.speaking ? 3px : 0px; border-color: Theme.good; }
 }
 
+/// One picture over everything. Wheel, pinch or double tap to zoom, drag to move.
+component Viewer inherits Rectangle {
+    in property <image> pic;
+    in property <bool> ready;
+    in property <bool> many;
+    in property <string> name;
+    in property <string> note;
+    in property <string> state;
+    in property <length> top;
+    in property <length> bottom;
+    callback act(string, string);
+    callback close;
+    background: #0b0b0df2;
+    property <float> zoom: 1;
+    property <length> dx;
+    property <length> dy;
+    property <length> w0: max(1px, root.pic.width * 1px);
+    property <length> h0: max(1px, root.pic.height * 1px);
+    property <float> fit: min(root.width / root.w0, root.height / root.h0);
+    // Small pictures are shown at twice their size at most, unless zoomed by hand.
+    property <length> w: root.w0 * min(root.fit, max(1, min(root.fit, 2))) * root.zoom;
+    property <length> h: root.h0 * min(root.fit, max(1, min(root.fit, 2))) * root.zoom;
+    property <length> mx: max(0px, (root.w - root.width) / 2);
+    property <length> my: max(0px, (root.h - root.height) / 2);
+    property <string> which: root.name + root.note;
+    changed which => { root.zoom = 1; root.dx = 0px; root.dy = 0px; }
+    // `x` and `y`, from the middle, stay where they are.
+    function zoom-at(to: float, x: length, y: length) {
+        let z = max(1, min(12, to));
+        root.dx = x - (x - root.dx) * (z / root.zoom);
+        root.dy = y - (y - root.dy) * (z / root.zoom);
+        root.zoom = z;
+        root.dx = max(-root.mx, min(root.mx, root.dx));
+        root.dy = max(-root.my, min(root.my, root.dy));
+    }
+    pinch := ScaleRotateGestureHandler {
+        property <float> from;
+        started => { self.from = root.zoom; }
+        updated => { root.zoom-at(self.from * self.scale, self.center.x - root.width / 2, self.center.y - root.height / 2); }
+        ta := TouchArea {
+            property <length> ox;
+            property <length> oy;
+            property <bool> dragged;
+            mouse-cursor: root.zoom > 1 ? move : default;
+            pointer-event(e) => { if e.kind == PointerEventKind.down { self.ox = root.dx; self.oy = root.dy; self.dragged = false; } }
+            moved => {
+                if abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 6px { self.dragged = true; }
+                if root.zoom > 1 && !pinch.active { root.dx = max(-root.mx, min(root.mx, self.ox + self.mouse-x - self.pressed-x)); root.dy = max(-root.my, min(root.my, self.oy + self.mouse-y - self.pressed-y)); }
+            }
+            // Beside the picture, a tap closes it.
+            clicked => { if !self.dragged && (abs(self.mouse-x - root.width / 2 - root.dx) > root.w / 2 || abs(self.mouse-y - root.height / 2 - root.dy) > root.h / 2) { root.close(); } }
+            double-clicked => { root.zoom-at(root.zoom > 1 ? 1 : 2.5, self.mouse-x - root.width / 2, self.mouse-y - root.height / 2); }
+            scroll-event(e) => { root.zoom-at(root.zoom * (e.delta-y > 0 ? 1.2 : 1 / 1.2), self.mouse-x - root.width / 2, self.mouse-y - root.height / 2); accept }
+        }
+    }
+    if root.ready: Image { source: root.pic; width: root.w; height: root.h; x: (root.width - root.w) / 2 + root.dx; y: (root.height - root.h) / 2 + root.dy; image-fit: fill; image-rendering: root.zoom > 6 ? pixelated : smooth; accessible-label: root.name; }
+    if !root.ready: Text { text: root.state == "" ? "Loading picture…" : root.state; color: #e0e0e4; font-size: Theme.body; }
+    Rectangle {
+        x: 0; y: 0; width: 100%; height: root.top + 56px; background: @linear-gradient(180deg, #000000b0, #00000000);
+        HorizontalLayout { y: root.top + 8px; height: 40px; width: 100%; padding-left: 8px; padding-right: 8px; spacing: 6px;
+            IconButton { icon: @image-url("icons/close.svg"); fill: #00000090; tint: white; label: "Close"; clicked => { root.close(); } }
+            VerticalLayout { alignment: center; horizontal-stretch: 1; Text { text: root.name; color: white; font-size: Theme.body; font-weight: 600; overflow: elide; } if root.note != "": Text { text: root.note; color: #d0d0d6; font-size: Theme.small; } }
+            IconButton { icon: @image-url("icons/save.svg"); fill: #00000090; tint: white; label: "Save"; clicked => { root.act("view-save", ""); } }
+            IconButton { icon: @image-url("icons/link.svg"); fill: #00000090; tint: white; label: "Open in the browser"; clicked => { root.act("view-web", ""); } }
+        }
+    }
+    if root.many: IconButton { x: 8px; y: root.height / 2 - 22px; size: 44px; icon: @image-url("icons/back.svg"); fill: #00000090; tint: white; label: "Previous picture"; clicked => { root.act("view-step", "-"); } }
+    if root.many: IconButton { x: root.width - 52px; y: root.height / 2 - 22px; size: 44px; icon: @image-url("icons/next.svg"); fill: #00000090; tint: white; label: "Next picture"; clicked => { root.act("view-step", "+"); } }
+}
+
 component LockView {
     in property <bool> password;
     in property <bool> finger;
@@ -178,7 +248,17 @@ export component App inherits Window {
     in property <[ThemeItem]> themes;
     in property <[string]> seasons;
     in property <[Chip]> chips;
-    in property <[string]> files;
+    in property <[FileRow]> files;
+    in property <bool> past;
+    /// Something is being dragged over the window.
+    in property <bool> dropping;
+    in-out property <bool> view-open;
+    in property <image> view-pic;
+    in property <bool> view-ready;
+    in property <bool> view-many;
+    in property <string> view-name;
+    in property <string> view-note;
+    in property <string> view-state;
     in property <[EmojiItem]> emojis;
     in property <[ApiItem]> apis;
 
@@ -348,6 +428,7 @@ export component App inherits Window {
     changed form-open => { keys.focus(); }
     changed picker-open => { keys.focus(); }
     changed find-open => { if !root.find-open { keys.focus(); if root.desktop && root.page == "chat" && root.composer-hint != "" { comp.focus(); } } }
+    changed view-open => { keys.focus(); if !root.view-open { root.act("view-closed", "", ""); } }
     changed reader-open => { keys.focus(); }
     changed compare-open => { keys.focus(); if !root.compare-open { root.act("compare-close", "", ""); } }
     keys := FocusScope {
@@ -356,6 +437,7 @@ export component App inherits Window {
             reject
         }
         key-pressed(e) => {
+            if root.view-open && (e.text == Key.LeftArrow || e.text == Key.RightArrow) { root.act("view-step", e.text == Key.LeftArrow ? "-" : "+", ""); return accept; }
             if e.text == Key.Back { root.act("go-back", "leave", ""); return accept; }
             if e.text == Key.Escape { root.act("go-back", "", ""); return accept; }
             reject
@@ -483,7 +565,13 @@ export component App inherits Window {
                         items: root.messages; loading: root.loading; empty: root.empty-text; anchored: root.list-title == "";
                         menu(m) => { root.message-menu(m); }
                         profile(u) => { root.act("profile", u, ""); }
-                        link(l) => { root.act("link", l, ""); }
+                        link(l, m) => { root.act("link", l, m); }
+                        picture(u) => { root.act("picture", u, ""); }
+                        uncover(m, w) => { root.act("uncover", m, w); }
+                        jump(i) => { root.act("jump", i, ""); }
+                        newest => { root.act("newest", "", ""); }
+                        newer => { root.act("newer", "", ""); }
+                        past: root.past;
                         file(u, n) => { root.act("file", u, n); }
                         react(m, k) => { root.act("react", m, k); }
                         vote(m, a) => { root.act("vote", m, a); }
@@ -501,6 +589,7 @@ export component App inherits Window {
                         emoji => { root.act("emoji", "", ""); }
                         cancel-context => { root.act("cancel-context", "", ""); }
                         drop-file(i) => { root.act("drop-file", i, ""); }
+                        cover-file(i) => { root.act("cover-file", i, ""); }
                         typed(t) => { root.act("typed", t, ""); }
                         pick(c) => { root.pick-chip(c); }
                     }
@@ -909,6 +998,19 @@ export component App inherits Window {
                 }
             }
         }
+    }
+
+    if root.dropping: Rectangle {
+        background: Theme.accent.with-alpha(0.88);
+        Text { text: "Drop to attach to " + root.chan-title; color: Theme.on-accent; font-size: 20px * Theme.scale; font-weight: 700; width: 90%; horizontal-alignment: center; wrap: word-wrap; }
+    }
+
+    if root.view-open: Viewer {
+        width: 100%; height: 100%;
+        top: root.top-gap; bottom: root.bottom-gap;
+        pic: root.view-pic; ready: root.view-ready; many: root.view-many; name: root.view-name; note: root.view-note; state: root.view-state;
+        act(v, a) => { root.act(v, a, ""); }
+        close => { root.view-open = false; }
     }
 
     if root.reader-open: Rectangle {

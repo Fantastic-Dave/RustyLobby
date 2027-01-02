@@ -68,7 +68,7 @@ impl Session {
         let mut held = self.0.0.files.lock().unwrap();
         l.into_iter().map(|f| {
             let id = self.0.0.next.fetch_add(1, Ordering::Relaxed) as u32;
-            let r = full::File { id, name: f.name.clone(), mime: f.mime.clone(), size: f.data.len() as u64 };
+            let r = full::File { id, name: f.name.clone(), mime: f.mime.clone(), size: f.data.len() as u64, spoiler: f.spoiler };
             held.insert(id, f);
             r
         }).collect()
@@ -104,7 +104,7 @@ impl Session {
         i.tell(In::Ask { id, req });
         // Uploads take as long as they take.
         let long = !i.files.lock().unwrap().is_empty();
-        match tokio::time::timeout(Duration::from_secs(if long { 600 } else { 90 }), rx).await {
+        match tokio::time::timeout(Duration::from_secs(if long { 1800 } else { 90 }), rx).await {
             Ok(Ok(r)) => r.map_err(ApiError::local),
             Ok(Err(_)) => Err(ApiError::local("The plugin stopped")),
             Err(_) => { i.waiting.lock().unwrap().remove(&id); Err(ApiError::local("The plugin didn't answer")) }

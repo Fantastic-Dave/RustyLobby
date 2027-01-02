@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+bytes = "1"
 rl-net = { path = "../net" }
 rl-plugin-api = { path = "../../plugins/api" }
 wasmi = { version = "2", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }
@@ -13,7 +14,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs"] }
 tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json", "multipart", "gzip", "socks"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json", "multipart", "gzip", "socks", "stream"] }
 url = "2"
 base64 = "0.22"
 pbkdf2 = "0.12"

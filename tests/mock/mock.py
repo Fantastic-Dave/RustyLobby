@@ -45,7 +45,7 @@ for i in range(120): fmsg("601", ["102","103"][i % 2], f"Older message number {i
 q = fmsg("601","102","Anyone up for a few rounds tonight? **Ranked** if we get four.", 95)
 fmsg("601","103","I'm in. Give me *ten minutes*, just finishing dinner", 93, type=19, referenced_message=q, message_reference={"message_id": q["id"]})
 fmsg("601","104","Patch notes are up: https://example.com/patch-14\n> Smoke grenades now fade 0.5s sooner\nfinally", 60, embeds=[{"type":"link","title":"Patch 14 notes","url":"https://example.com/patch-14","description":"Balance changes, **two new maps** and a pile of fixes.","color":0x2f9e68,"provider":{"name":"Example Games"}}])
-fmsg("601","102","Screenshot from last night", 40, attachments=[{"id":"1","filename":"win.png","content_type":"image/png","size":184320,"width":640,"height":360,"url":"http://127.0.0.1:9100/pic/win/640/360","proxy_url":"http://127.0.0.1:9100/pic/win/640/360","flags":0},{"id":"2","filename":"replay.zip","content_type":"application/zip","size":2621440,"url":"http://127.0.0.1:9100/pic/x/9/9","flags":0}], reactions=[{"emoji":{"name":"🔥"},"count":3,"me":True},{"emoji":{"id":"900","name":"gg"},"count":2,"me":False}])
+fmsg("601","102","Screenshot from last night", 40, attachments=[{"id":"1","filename":"win.png","content_type":"image/png","size":184320,"width":640,"height":360,"url":"http://127.0.0.1:9100/pic/win/640/360","proxy_url":"http://127.0.0.1:9100/pic/win/640/360","flags":0},{"id":"3","filename":"ending.png","content_type":"image/png","size":90000,"width":640,"height":360,"url":"http://127.0.0.1:9100/pic/end/640/360","proxy_url":"http://127.0.0.1:9100/pic/end/640/360","flags":8},{"id":"2","filename":"replay.zip","content_type":"application/zip","size":2621440,"url":"http://127.0.0.1:9100/pic/x/9/9","flags":0}], reactions=[{"emoji":{"name":"🔥"},"count":3,"me":True},{"emoji":{"id":"900","name":"gg"},"count":2,"me":False}])
 fmsg("601","103","<@101> you joining? The boss is ||the dog|| by the way\n```rust\nfn main() { println!(\"gg\"); }\n```", 12, mentions=[FU["101"]], reactions=[{"emoji":{"id":None,"name":n},"count":c,"me":False} for n, c in [("\u2764",31),("🇬🇧",11),("🫶🏼",8),("💦",7),("🇩🇪",6),("🏴󠁧󠁢󠁥󠁮󠁧󠁿",5),("✅",1),("🏳️‍🌈",1)]])
 fmsg("601","104","", 8, poll={"question":{"text":"Which map first?"},"answers":[{"answer_id":1,"poll_media":{"text":"Harbour"}},{"answer_id":2,"poll_media":{"text":"Old Mill"}}],"expiry":iso(ago(-600)),"allow_multiselect":False,"results":{"is_finalized":False,"total_votes":5,"answer_counts":[{"id":1,"count":3},{"id":2,"count":2}]}})
 fmsg("700","102","hey, got a sec for a call?", 5)
@@ -117,6 +117,8 @@ async def fapi(req):
     data = None
     if m in ("POST","PATCH","PUT") and req.can_read_body:
         if req.content_type.startswith("multipart"):
+            # Time to see how far a big upload has got.
+            if (req.content_length or 0) > 5_000_000: await asyncio.sleep(3)
             f = await req.post(); data = json.loads(f["payload_json"]); data["_files"] = [x.filename for k, x in f.items() if k.startswith("files[")]
         else: data = await req.json()
     LOG.append(["fluxer", m, p, data])
@@ -124,6 +126,9 @@ async def fapi(req):
         l = FM.setdefault(s[1], [])
         if m == "GET":
             if "before" in q: l = [x for x in l if int(x["id"]) < int(q["before"])]
+            if "around" in q:
+                n = int(q["limit"]) // 2; i = int(q["around"])
+                return web.json_response(([x for x in l if int(x["id"]) < i][-n:] + [x for x in l if int(x["id"]) >= i][:n+1])[::-1])
             return web.json_response(l[-int(q["limit"]):][::-1])
         if data.get("content") == "fail": return web.json_response({"code":"MISSING_PERMISSIONS","message":"You can't talk here."}, status=403)
         if data.get("content") == "slow" and not captchas.get("limited"): captchas["limited"] = 1; return web.json_response({"code":"RATE_LIMITED","message":"slow","retry_after":0.3}, status=429)
@@ -207,6 +212,9 @@ async def sapi(req):
     LOG.append(["stoat", m, p, data])
     if s[0] == "channels" and s[2:] == ["messages"]:
         l = SM.setdefault(s[1], [])
+        if m == "GET" and "nearby" in req.query:
+            n = int(req.query["limit"]) // 2; i = req.query["nearby"]
+            return web.json_response({"messages": [x for x in l if x["_id"] < i][-n:] + [x for x in l if x["_id"] >= i][:n+1], "users": SU, "members": []})
         if m == "GET": return web.json_response({"messages": [x for x in l if x["_id"] < req.query.get("before","Z")][-int(req.query["limit"]):][::-1], "users": SU, "members": []})
         x = smsg(s[1], U1, data["content"], 0, nonce=data["nonce"], replies=[r["id"] for r in data["replies"]]); await ssend({"type":"Message", **x}); return web.json_response(x)
     if s[-1] == "search": return web.json_response({"messages":[x for x in SM[s[1]] if data.get("pinned") or data["query"].lower() in (x["content"] or "").lower()],"users":SU,"members":[]})

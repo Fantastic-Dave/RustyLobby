@@ -61,7 +61,9 @@ pub fn data_dir() -> PathBuf { DATA.get().cloned().unwrap_or_default() }
 pub fn open_url(u: &str) { text("openUrl", &[u]) }
 pub fn copy(t: &str) { text("copy", &[t]) }
 /// The background service does this while it's on and the window isn't.
-pub fn notify(t: &str, b: &str) { if !visible() && (!STAY.load(Ordering::Relaxed) || HELD.load(Ordering::Relaxed)) { text("notifyMessage", &[t, b]) } }
+pub fn notify(t: &str, b: &str, at: &str) { if !visible() && (!STAY.load(Ordering::Relaxed) || HELD.load(Ordering::Relaxed)) { text("notifyMessage", &[t, b, at]) } }
+/// Only from the picker so far.
+pub fn paste() -> bool { false }
 pub fn pick_files() { simple("pickFiles") }
 pub fn call_started(_: &str) { simple("callStarted") }
 pub fn call_ended() { simple("callEnded") }
@@ -71,7 +73,17 @@ pub fn share_stopped() { simple("stopShare") }
 pub fn background() { simple("toBackground") }
 pub fn visible() -> bool { VISIBLE.load(Ordering::Relaxed) }
 
-pub fn ready(_: &crate::App) { app::later(|a| a.apply_stay()) }
+/// From a notification that started the app, before there was anything to tell.
+static OPEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+fn open_tapped(a: &mut App) { if let Some(at) = OPEN.lock().unwrap().take() { a.open_address(&at) } }
+
+#[no_mangle]
+extern "system" fn Java_app_rustylobby_MainActivity_nativeOpen(mut env: JNIEnv, _: JClass, at: JString) {
+    if let Ok(s) = env.get_string(&at) { *OPEN.lock().unwrap() = Some(s.into()) }
+    app::post(open_tapped);
+}
+
+pub fn ready(_: &crate::App) { app::later(|a| { a.apply_stay(); open_tapped(a) }) }
 pub fn run(ui: &crate::App) -> Result<(), slint::PlatformError> { slint::ComponentHandle::run(ui) }
 pub fn stay(on: bool) {
     STAY.store(on, Ordering::Relaxed);
@@ -87,10 +99,13 @@ pub fn show_files(dir: &std::path::Path, name: &str) {
         Ok(z) => z,
         Err(e) => return app::later(move |a| a.toast(&e.to_string())),
     };
+    save_file(name, "application/zip", z)
+}
+pub fn save_file(name: &str, mime: &str, data: Vec<u8>) {
     app::later(|a| a.picking = true);
     call(|e, a| {
-        let (n, d) = (e.new_string(name)?, e.byte_array_from_slice(&z)?);
-        e.call_method(a, "saveFile", "(Ljava/lang/String;[B)V", &[JValue::Object(&n), JValue::Object(&d)]).map(drop)
+        let (n, m, d) = (e.new_string(name)?, e.new_string(mime)?, e.byte_array_from_slice(&data)?);
+        e.call_method(a, "saveFile", "(Ljava/lang/String;Ljava/lang/String;[B)V", &[JValue::Object(&n), JValue::Object(&m), JValue::Object(&d)]).map(drop)
     })
 }
 /// 0: no way to lock the app here. 1: only with the phone's screen lock. 2: with a fingerprint or face too.
@@ -210,7 +225,7 @@ extern "system" fn Java_app_rustylobby_StayService_nativeWatch(mut env: JNIEnv, 
     *SERVICE.lock().unwrap() = env.new_global_ref(service).ok();
     let Ok(dir) = env.get_string(&dir).map(String::from) else { return 0 };
     let key = if key.is_null() { None } else { env.convert_byte_array(&key).ok().map(zeroize::Zeroizing::new) };
-    match crate::watch::start(&PathBuf::from(dir), &Keys, key.as_ref().map(|k| k.as_slice()), |t, b| text("notifyMessage", &[t, b])) {
+    match crate::watch::start(&PathBuf::from(dir), &Keys, key.as_ref().map(|k| k.as_slice()), |t, b, at| text("notifyMessage", &[t, b, at])) {
         crate::watch::Watch::Nothing => 0,
         crate::watch::Watch::Running => 1,
         crate::watch::Watch::Locked => 2,
@@ -231,7 +246,7 @@ extern "system" fn Java_app_rustylobby_MainActivity_nativeShare(_: JNIEnv, _: JC
 #[no_mangle]
 extern "system" fn Java_app_rustylobby_MainActivity_nativeFile(mut env: JNIEnv, _: JClass, name: JString, mime: JString, data: JByteArray) {
     let (Ok(name), Ok(mime), Ok(data)) = (env.get_string(&name).map(String::from), env.get_string(&mime).map(String::from), env.convert_byte_array(&data)) else { return };
-    app::post(move |a| a.add_files(vec![FilePart { name, mime, data }]));
+    app::post(move |a| a.add_files(vec![FilePart { name, mime, data: data.into(), ..Default::default() }]));
 }
 
 #[no_mangle]

@@ -190,7 +190,7 @@ impl Parse {
                 let m = &a["metadata"];
                 let kind = match m["type"].as_str() { Some("Image") => MediaKind::Image, Some("Video") => MediaKind::Video, Some("Audio") => MediaKind::Audio, _ => MediaKind::File };
                 let base = self.file(a).unwrap_or_default();
-                Attachment { name: plain(&s(&a["filename"])), url: format!("{base}/{}", seg(&s(&a["filename"]))), preview: (kind == MediaKind::Image).then(|| base.clone()), kind, size: a["size"].as_u64().unwrap_or(0), width: m["width"].as_u64().unwrap_or(0) as u32, height: m["height"].as_u64().unwrap_or(0) as u32 }
+                Attachment { name: plain(s(&a["filename"]).trim_start_matches("SPOILER_")), spoiler: s(&a["filename"]).starts_with("SPOILER_"), url: format!("{base}/{}", seg(&s(&a["filename"]))), preview: (kind == MediaKind::Image).then(|| base.clone()), kind, size: a["size"].as_u64().unwrap_or(0), width: m["width"].as_u64().unwrap_or(0) as u32, height: m["height"].as_u64().unwrap_or(0) as u32 }
             }).collect(),
             embeds: arr(&v["embeds"]).iter().filter_map(|e| self.embed(e)).collect(),
             reactions: v["reactions"].as_object().map(|o| o.iter().map(|(k, users)| Reaction { count: arr(users).len() as u32, ..self.reaction(k) }).collect()).unwrap_or_default(),

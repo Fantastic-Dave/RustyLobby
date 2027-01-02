@@ -90,7 +90,7 @@ impl App {
         rt().spawn(async move {
             while let Some(e) = rx.recv().await {
                 let id = id.clone();
-                post(move |a| match e { Event::Show(x) => a.plugin_says(None, &id, x), Event::Notify { title, text } => platform::notify(&title, &text), Event::Disconnected(m) => a.toast(&m), _ => {} })
+                post(move |a| match e { Event::Show(x) => a.plugin_says(None, &id, x), Event::Notify { title, text } => a.tell(&title, &text), Event::Disconnected(m) => a.toast(&m), _ => {} })
             }
         });
     }

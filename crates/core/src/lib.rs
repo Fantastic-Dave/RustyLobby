@@ -3,6 +3,7 @@
 pub mod altcha;
 pub mod catalogue;
 pub mod find;
+pub mod gaps;
 pub mod markup;
 pub mod model;
 pub mod notice;
@@ -29,11 +30,17 @@ pub(crate) fn runtime() -> &'static tokio::runtime::Handle {
     RT.get_or_init(|| tokio::runtime::Handle::try_current().expect("use_runtime comes first"))
 }
 
-#[derive(Clone, Debug)]
+pub use bytes::Bytes;
+
+#[derive(Clone, Debug, Default)]
 pub struct FilePart {
     pub name: String,
     pub mime: String,
-    pub data: Vec<u8>,
+    /// Copies share it, so a big file is in memory once.
+    pub data: Bytes,
+    pub spoiler: bool,
+    /// How much of it has gone out.
+    pub sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -106,6 +113,10 @@ impl Client {
     /// `true` with it when there's nothing older.
     pub async fn history(&self, channel: &str, before: Option<&str>, limit: usize) -> Result<(Page, bool)> {
         self.page(Call::History { channel: channel.into(), before: before.map(Into::into), limit }, Req::History { channel: channel.into(), before: before.map(Into::into), limit: limit as u32 }).await
+    }
+    /// Messages on both sides of one, and that one. Only from full networks.
+    pub async fn around(&self, channel: &str, id: &str, limit: usize) -> Result<Page> {
+        match self.call(Call::Around { channel: channel.into(), id: id.into(), limit }).await? { Outcome::Page { messages, users, members, .. } => Ok((messages, users, members)), _ => odd() }
     }
     pub async fn search(&self, channel: &str, text: &str) -> Result<Page> {
         self.page(Call::Search { channel: channel.into(), text: text.into() }, Req::Search { channel: channel.into(), text: text.into() }).await.map(|p| p.0)

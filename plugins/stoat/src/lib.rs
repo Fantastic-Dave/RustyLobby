@@ -130,6 +130,10 @@ impl Account {
                 if let Some(b) = before { path += &format!("&before={}", seg(&b)) }
                 return Ok(self.page(&p, &rest.get(&path).await?, limit));
             }
+            Call::Around { channel, id, limit } => {
+                let v = rest.get(&format!("/channels/{}/messages?limit={limit}&nearby={}&include_users=true", seg(&channel), seg(&id))).await?;
+                return Ok(self.page(&p, &v, 0));
+            }
             Call::Pins { channel } => return self.find(&p, &channel, None).await,
             Call::Search { channel, text } => return self.find(&p, &channel, Some(text)).await,
             Call::Send { channel, content, nonce, replies, ping_reply, files } => {

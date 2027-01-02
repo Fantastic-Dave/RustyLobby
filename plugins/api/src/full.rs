@@ -163,6 +163,8 @@ pub struct Attachment {
     pub size: u64,
     pub width: u32,
     pub height: u32,
+    /// Covered until it's tapped.
+    pub spoiler: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Hash, Serialize, Deserialize)]
@@ -383,7 +385,7 @@ pub enum StageChange {
 /// A file to upload. The app keeps what's in it, and puts it into the request that names `id`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct File { pub id: u32, pub name: String, pub mime: String, pub size: u64 }
+pub struct File { pub id: u32, pub name: String, pub mime: String, pub size: u64, pub spoiler: bool }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -402,8 +404,10 @@ pub enum Login {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "c", rename_all = "snake_case")]
 pub enum Call {
-    /// These three answer with [`Outcome::Page`].
+    /// These four answer with [`Outcome::Page`].
     History { channel: Id, before: Option<Id>, limit: usize },
+    /// `id` and what was written before and after it.
+    Around { channel: Id, id: Id, limit: usize },
     Search { channel: Id, text: String },
     Pins { channel: Id },
     Send { channel: Id, content: String, nonce: String, replies: Vec<Id>, ping_reply: bool, files: Vec<File> },

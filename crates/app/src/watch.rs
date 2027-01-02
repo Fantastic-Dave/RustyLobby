@@ -17,7 +17,7 @@ pub enum Watch {
 }
 
 /// `key`: what the window handed over while it was unlocked. Needed when there's a fingerprint or password lock.
-pub fn start(dir: &Path, keys: &dyn KeyStore, key: Option<&[u8]>, show: fn(&str, &str)) -> Watch {
+pub fn start(dir: &Path, keys: &dyn KeyStore, key: Option<&[u8]>, show: fn(&str, &str, &str)) -> Watch {
     if !RUNNING.lock().unwrap().is_empty() { return Watch::Running }
     let set = Store::open(dir).data;
     if !set.stay || !set.notifications { return Watch::Nothing }
@@ -43,7 +43,7 @@ pub fn start(dir: &Path, keys: &dyn KeyStore, key: Option<&[u8]>, show: fn(&str,
 
 pub fn stop() { RUNNING.lock().unwrap().drain(..).for_each(|t| t.abort()) }
 
-async fn watch(a: Account, n: Notices, show: fn(&str, &str)) {
+async fn watch(a: Account, n: Notices, show: fn(&str, &str, &str)) {
     let (tx, mut rx) = unbounded_channel();
     let mut wait = 5;
     // Dropping the client closes its connection.
@@ -58,11 +58,11 @@ async fn watch(a: Account, n: Notices, show: fn(&str, &str)) {
     let mut st = State::default();
     while let Some(e) = rx.recv().await {
         match &e {
-            Event::LoggedOut => return show(a.net.label(), "You were signed out. Open Rusty Lobby to sign in again."),
+            Event::LoggedOut => return show(a.net.label(), "You were signed out. Open Rusty Lobby to sign in again.", ""),
             Event::Ring { channel, from, ringing: true } => {
                 let who = if from.is_empty() { st.channels.get(channel).map(|c| st.channel_name(c)).unwrap_or_default() } else { st.display_name(None, from) };
                 let hush = n.quiet_at(crate::everyday::minute()) || n.muted(&a, &st, channel, rl_core::now_ms());
-                if !hush { show(&who, "is calling you") }
+                if !hush { show(&who, "is calling you", &crate::app::App::address(&a, channel, "")) }
             }
             _ => {}
         }
@@ -70,7 +70,7 @@ async fn watch(a: Account, n: Notices, show: fn(&str, &str)) {
         st.apply(e);
         // Someone who set themselves to Do Not Disturb elsewhere is left alone here too.
         let me = st.users.get(&st.me).map_or(Presence::Online, |u| u.presence);
-        if let Some((t, b)) = msg.and_then(|m| note(&st, me, &m, &n, &a)) { show(&t, &b) }
+        if let Some((m, (t, b))) = msg.and_then(|m| { let x = note(&st, me, &m, &n, &a)?; Some((m, x)) }) { show(&t, &b, &crate::app::App::address(&a, &m.channel, &m.id)) }
     }
 }
 
@@ -90,12 +90,12 @@ mod tests {
     #[test]
     fn nothing_to_watch() {
         let dir = std::env::temp_dir().join(format!("rl-watch-{}", std::process::id()));
-        assert_eq!(start(&dir, &Open, None, |_, _| {}), Watch::Nothing);
+        assert_eq!(start(&dir, &Open, None, |_, _, _| {}), Watch::Nothing);
         let mut v = Vault::new(&dir);
         let _ = v.open(&Open, None);
         v.set_finger(&Open, &v.finger_key(), b"x", &[]).unwrap();
         v.save(&[Account { net: Net::FLUXER, origin: String::new(), token: "t".into(), name: "n".into() }]).unwrap();
-        assert_eq!(start(&dir, &Open, None, |_, _| {}), Watch::Locked);
+        assert_eq!(start(&dir, &Open, None, |_, _, _| {}), Watch::Locked);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -113,7 +113,7 @@ mod tests {
         set.data.notices.change(place(&acc(Net::FLUXER, "http://127.0.0.1:9100", ""), "602"), |r| r.until = rl_core::notice::FOREVER);
         set.save().unwrap();
         v.save(&[acc(Net::FLUXER, "http://127.0.0.1:9100", "flx_good"), acc(Net::STOAT, "http://127.0.0.1:9200", "st_good")]).unwrap();
-        assert_eq!(start(&dir, &Open, None, |t, b| SEEN.lock().unwrap().push((t.into(), b.into()))), Watch::Running);
+        assert_eq!(start(&dir, &Open, None, |t, b, at| { assert!(at.starts_with("fluxer|http://127.0.0.1:9100|")); SEEN.lock().unwrap().push((t.into(), b.into())) }), Watch::Running);
         std::thread::sleep(Duration::from_secs(4));
         let say = |user: &str, channel: &str, text: &str| assert!(std::process::Command::new("curl").args(["-s", "-XPOST", "localhost:9100/say", "-d", &serde_json::json!({"user": user, "channel": channel, "text": text}).to_string()]).status().unwrap().success());
         say("102", "700", "private hello");

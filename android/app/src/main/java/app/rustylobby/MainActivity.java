@@ -49,6 +49,7 @@ public class MainActivity extends NativeActivity {
     static native void nativeProblem(String message);
     static native void nativeFinger(byte[] result, String problem);
     static native void nativeGone();
+    static native void nativeOpen(String at);
 
     @Override protected void onCreate(Bundle state) {
         nativeInit(getApplicationContext());
@@ -59,6 +60,17 @@ public class MainActivity extends NativeActivity {
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
+        if (state == null) opened(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); opened(i); }
+
+    /** A tapped notification says which message it was about. Another app could say so too, which only opens that channel. */
+    private void opened(Intent i) {
+        String at = i == null ? null : i.getStringExtra("open");
+        if (at == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        i.removeExtra("open");
+        nativeOpen(at);
     }
 
     @Override protected void onResume() { super.onResume(); resumed = true; nativeVisible(true); if (waiting != null) { Runnable r = waiting; waiting = null; r.run(); } }
@@ -137,7 +149,7 @@ public class MainActivity extends NativeActivity {
         runOnUiThread(() -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", text)));
     }
 
-    void notifyMessage(String title, String body) { StayService.show(this, title, body); }
+    void notifyMessage(String title, String body, String at) { StayService.show(this, title, body, at); }
 
     private boolean staying, shown, bound, held;
     private final ServiceConnection link = new ServiceConnection() {
@@ -186,10 +198,10 @@ public class MainActivity extends NativeActivity {
     private byte[] saving;
 
     /** Asks where to put a file, then writes it there. */
-    void saveFile(String name, byte[] data) {
+    void saveFile(String name, String mime, byte[] data) {
         runOnUiThread(() -> {
             saving = data;
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE, name);
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name);
             try { startActivityForResult(i, SAVE); } catch (ActivityNotFoundException e) { saving = null; nativeProblem(getString(R.string.no_files)); }
         });
     }

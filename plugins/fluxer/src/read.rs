@@ -183,7 +183,7 @@ impl Parse {
         let mut attachments: Vec<Attachment> = arr(&v["attachments"]).iter().map(|a| {
             let ct = s(&a["content_type"]);
             let kind = if ct.starts_with("image/") { MediaKind::Image } else if ct.starts_with("video/") { MediaKind::Video } else if ct.starts_with("audio/") { MediaKind::Audio } else { MediaKind::File };
-            Attachment { name: plain(&s(&a["filename"])), preview: if kind == MediaKind::Image { os(&a["proxy_url"]).or_else(|| os(&a["url"])) } else { None }, url: s(&a["url"]), kind, size: a["size"].as_u64().unwrap_or(0), width: a["width"].as_u64().unwrap_or(0) as u32, height: a["height"].as_u64().unwrap_or(0) as u32 }
+            Attachment { name: plain(s(&a["filename"]).trim_start_matches("SPOILER_")), spoiler: s(&a["filename"]).starts_with("SPOILER_") || a["flags"].as_u64().unwrap_or(0) & 8 != 0, preview: if kind == MediaKind::Image { os(&a["proxy_url"]).or_else(|| os(&a["url"])) } else { None }, url: s(&a["url"]), kind, size: a["size"].as_u64().unwrap_or(0), width: a["width"].as_u64().unwrap_or(0) as u32, height: a["height"].as_u64().unwrap_or(0) as u32 }
         }).collect();
         for st in arr(&v["stickers"]) {
             let url = format!("{}/stickers/{}.webp?size=320", self.media, s(&st["id"]));

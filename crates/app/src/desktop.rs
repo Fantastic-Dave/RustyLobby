@@ -113,8 +113,11 @@ pub fn copy(text: &str) {
 #[cfg(windows)]
 const APP_ID: &str = "FantasticDave.RustyLobby";
 
-pub fn notify(title: &str, body: &str) {
-    let (t, b) = (title.to_string(), body.to_string());
+/// `at`: what a click opens, from [`crate::app::App::address`].
+pub fn notify(title: &str, body: &str, at: &str) {
+    /// Each one that can be clicked waits on a thread, until it's gone.
+    static WAITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let (t, b, at) = (title.to_string(), body.to_string(), at.to_string());
     std::thread::spawn(move || {
         // Some Linux desktops read notification text as markup.
         let b = if cfg!(windows) { b } else { b.replace('&', "&amp;").replace('<', "&lt;") };
@@ -123,7 +126,19 @@ pub fn notify(title: &str, body: &str) {
         // Without the setup program, Windows doesn't know the app and would show nothing under its name.
         #[cfg(windows)]
         if winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(format!(r"Software\Classes\AppUserModelId\{APP_ID}")).is_ok() { n.app_id(APP_ID); }
-        if let Err(e) = n.show() { log::warn!("notification: {e}") }
+        let wait = WAITING.load(Ordering::Relaxed) < 20;
+        #[cfg(not(windows))]
+        if wait { n.action("default", "Open"); }
+        let h = match n.show() { Ok(h) => h, Err(e) => return log::warn!("notification: {e}") };
+        if !wait { return }
+        WAITING.fetch_add(1, Ordering::Relaxed);
+        let mut hit = false;
+        #[cfg(windows)]
+        let _ = h.wait_for_response(|r: &notify_rust::NotificationResponse| hit = r.is_default_action());
+        #[cfg(not(windows))]
+        h.wait_for_action(|a| hit = a == "default");
+        WAITING.fetch_sub(1, Ordering::Relaxed);
+        if hit { crate::app::post(move |a| { show(a); if !at.is_empty() { a.open_address(&at) } }) }
     });
 }
 
@@ -132,10 +147,56 @@ pub fn pick_files() {
         let mut out = vec![];
         for f in rfd::AsyncFileDialog::new().set_title("Attach files").pick_files().await.unwrap_or_default() {
             let name = f.file_name();
-            out.push(FilePart { mime: mime_guess::from_path(&name).first_or_octet_stream().to_string(), data: f.read().await, name });
+            out.push(FilePart { mime: mime_guess::from_path(&name).first_or_octet_stream().to_string(), data: f.read().await.into(), name, ..Default::default() });
         }
         out
     }, |a, files| a.add_files(files));
+}
+
+/// Attaches what was copied, if that's a picture or files. Text is left to the text box.
+pub fn paste() -> bool {
+    let Ok(mut c) = arboard::Clipboard::new() else { return false };
+    if let Ok(l) = c.get().file_list() { if !l.is_empty() { take_files(l); return true } }
+    // Spreadsheets and the like put a picture next to their text, and the text is what's wanted.
+    if c.get_text().is_ok_and(|t| !t.trim().is_empty()) { return false }
+    let Ok(i) = c.get_image() else { return false };
+    crate::app::go(async move {
+        tokio::task::spawn_blocking(move || {
+            let i = image::RgbaImage::from_raw(i.width as u32, i.height as u32, i.bytes.into_owned())?;
+            let mut png = vec![];
+            i.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+            Some(FilePart { name: chrono::Local::now().format("picture %Y-%m-%d %H.%M.%S.png").to_string(), mime: "image/png".into(), data: png.into(), ..Default::default() })
+        }).await.ok().flatten()
+    }, |a, f| match f { Some(f) => a.add_files(vec![f]), None => a.toast("That picture couldn't be read") });
+    true
+}
+
+/// Dropped or pasted.
+fn take_files(l: Vec<PathBuf>) {
+    crate::app::go(async move {
+        let (mut out, mut why) = (vec![], None);
+        for p in l.into_iter().take(10) {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+            match tokio::fs::metadata(&p).await {
+                Ok(m) if m.is_dir() => why = Some(format!("{name} is a folder. Pack it into a zip first.")),
+                Ok(m) if m.len() > crate::pictures::MAX_FILE => why = Some(format!("{name} is too big")),
+                _ => match tokio::fs::read(&p).await {
+                    Ok(d) => out.push(FilePart { mime: mime_guess::from_path(&name).first_or_octet_stream().to_string(), data: d.into(), name, ..Default::default() }),
+                    Err(_) => why = Some(format!("{name} couldn't be read")),
+                },
+            }
+        }
+        (out, why)
+    }, |a, (f, why)| { if !f.is_empty() { a.add_files(f) } if let Some(w) = why { a.toast(&w) } });
+}
+
+/// Asks where to, then writes it there.
+pub fn save_file(name: &str, _: &str, data: Vec<u8>) {
+    let d = rfd::AsyncFileDialog::new().set_title("Save picture").set_file_name(name);
+    crate::app::go(async move {
+        let Some(f) = d.save_file().await else { return Ok(false) };
+        f.write(&data).await.map(|_| true)
+    }, |a, r| match r { Ok(true) => a.toast("Saved"), Ok(false) => {} Err(e) => a.toast(&format!("Couldn't save it: {e}")) });
 }
 
 /// Desktops ask for the microphone themselves, or not at all.
@@ -212,6 +273,27 @@ fn show(a: &mut crate::app::App) {
 }
 
 pub fn ready(ui: &crate::App) {
+    {
+        use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+        thread_local!(static DROPPED: RefCell<Vec<PathBuf>> = const { RefCell::new(vec![]) });
+        // They come one by one, and are taken in together.
+        ui.window().on_winit_window_event(|_, e| {
+            match e {
+                WindowEvent::HoveredFile(_) => crate::app::later(|a| a.ui.set_dropping(a.ui.get_page() == "chat" && a.channel.is_some())),
+                WindowEvent::HoveredFileCancelled => crate::app::later(|a| a.ui.set_dropping(false)),
+                WindowEvent::DroppedFile(p) => {
+                    DROPPED.with_borrow_mut(|d| d.push(p.clone()));
+                    crate::app::later(|a| {
+                        a.ui.set_dropping(false);
+                        let l = DROPPED.take();
+                        if !l.is_empty() && !a.covered() { take_files(l) }
+                    });
+                }
+                _ => {}
+            }
+            EventResult::Propagate
+        });
+    }
     static TOLD: AtomicBool = AtomicBool::new(false);
     crate::app::later(|a| a.apply_stay());
     ui.window().on_close_requested(|| {
@@ -221,7 +303,7 @@ pub fn ready(ui: &crate::App) {
             if !keep { return }
             VISIBLE.store(false, Ordering::Relaxed);
             a.went_away();
-            if !TOLD.swap(true, Ordering::Relaxed) { notify("Rusty Lobby is still running", "Messages keep coming in. Quit it from the icon near the clock, or turn this off in Settings.") }
+            if !TOLD.swap(true, Ordering::Relaxed) { notify("Rusty Lobby is still running", "Messages keep coming in. Quit it from the icon near the clock, or turn this off in Settings.", "") }
         });
         if !keep { let _ = slint::quit_event_loop(); }
         slint::CloseRequestResponse::HideWindow

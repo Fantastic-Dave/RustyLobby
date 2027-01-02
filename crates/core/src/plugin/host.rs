@@ -384,7 +384,8 @@ impl Host {
                     let Some(f) = self.session.upgrade().and_then(|s| s.files.lock().unwrap().remove(&n)) else { return done(0, b"That file isn't there any more") };
                     match crate::rest::part(f) { Ok(p) => form = form.part(k, p), Err(e) => return done(0, e.to_string().as_bytes()) }
                 }
-                r = r.multipart(form)
+                // A big file on a slow line takes longer than any answer should.
+                r = r.multipart(form).timeout(std::time::Duration::from_secs(1800))
             }
         }
         // What the person's own server says it's made of, it may be asked for as well. The included

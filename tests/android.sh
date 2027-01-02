@@ -192,7 +192,18 @@ say '{"user":"102","channel":"700","text":"are you there"}'; say '{"user":"102",
 [ "$(note 'not for you')" = 0 ] || fail "a notification for someone else's message"
 echo "ok: notified with the app closed"
 adb shell dumpsys meminfo $app:stay | grep -E "TOTAL PSS" || true
-adb shell am start -W -n $app/.MainActivity; sleep 10; alive "opened again"; drawn "opened again"
+# Tapping it starts the app in that conversation, which then counts as read.
+acks() { curl -s localhost:9100/log | python3 -c "import json, sys; print(sum(x[0] == 'fluxer' and str(x[2]).startswith('/channels/700/') and str(x[2]).endswith('/ack') for x in json.load(sys.stdin)))"; }
+n=$(acks); adb shell cmd statusbar expand-notifications; sleep 3
+adb shell uiautomator dump /sdcard/shade.xml > /dev/null; adb shell cat /sdcard/shade.xml > /tmp/shade.xml
+at=$(python3 -c "
+import re
+b = re.search(r'text=\"are you there\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]', open('/tmp/shade.xml').read()); b = [int(x) for x in b.groups()]
+print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)") || { adb exec-out screencap -p > "/tmp/screens/$(date +%s) shade.png"; fail "the notification isn't in the shade"; }
+adb shell input tap $at; sleep 15; drawn "from a notification"
+[ "$(acks)" -gt "$n" ] || fail "tapping the notification didn't open its conversation"
+echo "ok: a tapped notification opens its conversation"
+adb shell am start -W -n $app/.MainActivity; sleep 3; alive "opened again"; drawn "opened again"
 adb logcat -d | grep -E "RustyLobby|AndroidRuntime" | tail -30 || true
 
 

@@ -115,7 +115,7 @@ pub struct App {
     /// Search or pin results shown in place of the channel.
     pub list: Option<(String, Vec<Message>)>,
     pub context: Option<Context>,
-    pub files: Vec<FilePart>,
+    pub files: Vec<crate::pictures::Attached>,
     pub pending: Vec<Pending>,
     pub reveal: HashSet<Id>,
     /// First unread message when the channel was opened.
@@ -162,7 +162,7 @@ pub struct App {
     pub conn: rl_core::settings::Connection,
     pub conn_pass: String,
     /// The next file picked is a plugin.
-    want_plugin: bool,
+    pub want_plugin: bool,
     /// Unfinished messages by place, and what each answers.
     pub drafts: HashMap<String, (String, Option<Id>)>,
     pub drafts_soon: bool,
@@ -171,6 +171,20 @@ pub struct App {
     pub at: usize,
     /// What the switcher is showing.
     pub found: Vec<crate::everyday::Spot>,
+    /// Holes in what's loaded of each channel.
+    pub gaps: HashMap<(u32, Id), rl_core::gaps::Gaps>,
+    /// A message in the stretch being read, when that isn't the newest.
+    pub focus: Option<rl_core::OrdId>,
+    /// The message just jumped to.
+    pub target: Option<Id>,
+    pub newer: bool,
+    pub uploading: bool,
+    /// The pictures the viewer goes through.
+    pub view: Vec<crate::pictures::Shown>,
+    pub view_at: usize,
+    pub view_serial: u64,
+    /// From a notification, for when its network is connected.
+    pub want: Option<String>,
 }
 
 #[derive(Default)]
@@ -214,14 +228,19 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     // Deferred, because an action can change the very list that raised it.
     ui.on_act(|v, a, b| later(move |app| app.act(&v, &a, &b)));
-    ui.on_hot(|t, c, a, s| crate::everyday::shortcut(&t, c, a, s).map(|w| later(move |x| x.act("hot", w, ""))).is_some());
+    let (weak, typing) = (ui.as_weak(), |u: &Ui| u.get_page() == "chat" && !u.get_composer_hint().is_empty() && !(u.get_menu_open() || u.get_form_open() || u.get_find_open() || u.get_picker_open() || u.get_view_open() || u.get_locked()));
+    ui.on_hot(move |t, c, a, s| {
+        // Text goes into the box as always. A picture or files are attached.
+        if c && !a && t.eq_ignore_ascii_case("v") { return weak.upgrade().is_some_and(|u| typing(&u)) && platform::paste() }
+        crate::everyday::shortcut(&t, c, a, s).map(|w| later(move |x| x.act("hot", w, ""))).is_some()
+    });
     ui.on_message_menu(|m| later(move |app| app.message_menu(&m.id)));
     ui.on_pick_chip(|c| later(move |app| app.pick_chip(&c.insert)));
     let handle = ui.clone_strong();
     let mut app = App {
         ui, store, vault, accs: vec![], next: 1, pics: Pics::new(rl_core::rest::media_client()), http, server: None, channel: None, last_channel: HashMap::new(), closed: HashSet::new(), loading: false, list: None, context: None, files: vec![], pending: vec![],
         reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, check: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_all: vec![], api_net: Net::FLUXER, api_open: None, models, cache: HashMap::new(), pic_timer: false, save_soon: false, video_on: true, locked: false, asking: false, picking: false, left: None,
-        known: vec![], hooks: vec![], passed: Default::default(), plugin_open: String::new(), add_fields: vec![], form_fields: vec![], last_target: Target::default(), reading: String::new(), conn: Default::default(), conn_pass: String::new(), want_plugin: false, drafts: HashMap::new(), drafts_soon: false, past: vec![], at: 0, found: vec![],
+        known: vec![], hooks: vec![], passed: Default::default(), plugin_open: String::new(), add_fields: vec![], form_fields: vec![], last_target: Target::default(), reading: String::new(), conn: Default::default(), conn_pass: String::new(), want_plugin: false, drafts: HashMap::new(), drafts_soon: false, past: vec![], at: 0, found: vec![], gaps: HashMap::new(), focus: None, target: None, newer: false, uploading: false, view: vec![], view_at: 0, view_serial: 0, want: None,
     };
     app.apply_theme(true);
     app.load_plugins();
@@ -355,7 +374,7 @@ impl App {
                     if let Some(n) = &msg.nonce { self.pending.retain(|p| p.msg.nonce.as_ref() != Some(n)) }
                     self.maybe_notify(id, msg);
                 }
-                Event::Reset(_) => { chat = true; people = true }
+                Event::Reset(_) => { chat = true; people = true; self.gaps.retain(|k, _| k.0 != id); self.focus = None }
                 Event::MessageEdit(m) => chat |= here.as_ref() == Some(&m.channel),
                 Event::MessagePatch { channel, .. } | Event::Rewrite { channel, .. } | Event::MessageGone { channel, .. } | Event::React { channel, .. } | Event::ReactClear { channel, .. } | Event::PollVote { channel, .. } | Event::Typing { channel, .. } => chat |= here.as_ref() == Some(channel),
                 Event::Presence { .. } | Event::Relation { .. } | Event::Seats { .. } | Event::SeatGone { .. } => people = true,
@@ -389,6 +408,7 @@ impl App {
                 if changed { self.save_accounts() }
                 // History was dropped with the old state, so the open channel is loaded again.
                 if self.channel.as_ref().is_some_and(|c| c.0 == id) { self.load(None) }
+                self.open_wanted();
             }
         }
         if side { self.render_side() }
@@ -405,7 +425,7 @@ impl App {
         let Some(a) = self.acc(id) else { return };
         let seen = self.channel.as_ref() == Some(&(id, m.channel.clone())) && self.ui.window().is_visible() && self.ui.get_page() == "chat" && platform_focused(&self.ui);
         if seen { return }
-        if let Some((title, text)) = note(&a.state, a.presence, m, &self.store.data.notices, &a.cfg) { platform::notify(&title, &text) }
+        if let Some((title, text)) = note(&a.state, a.presence, m, &self.store.data.notices, &a.cfg) { platform::notify(&title, &text, &Self::address(&a.cfg, &m.channel, &m.id)) }
     }
 
     /// Opens the saved sign-ins and connects them.
@@ -487,10 +507,14 @@ impl App {
         self.ui.set_picker_open(false);
         self.ui.set_reader_open(false);
         self.ui.set_find_open(false);
+        self.ui.set_view_open(false);
         self.ui.set_lock_note("".into());
         self.ui.set_locked(true);
         self.lock_ui();
     }
+
+    /// Nothing can be given to the app now.
+    pub fn covered(&self) -> bool { self.locked || self.ui.get_page() != "chat" }
 
     fn uncover(&mut self) {
         self.locked = false;
@@ -546,6 +570,7 @@ impl App {
     pub fn forget(&mut self, id: u32) {
         if self.call.as_ref().is_some_and(|c| c.acc == id) { self.end_call() }
         self.accs.retain(|a| a.id != id);
+        self.gaps.retain(|k, _| k.0 != id);
         if self.server.as_ref().is_some_and(|s| s.0 == id) { self.server = None }
         if self.channel.as_ref().is_some_and(|s| s.0 == id) { self.channel = None; self.list = None }
         self.cache.clear();
@@ -663,7 +688,10 @@ impl App {
         if let Some(s) = &c.server { self.last_channel.insert((acc, s.clone()), id.into()); self.server = Some((acc, s.clone())) }
         self.trail(acc, id);
         self.list = None;
+        self.focus = None;
+        self.target = None;
         self.files.clear();
+        self.files_ui();
         self.cache.clear();
         self.restore_draft();
         self.ui.set_page("chat".into());
@@ -690,12 +718,10 @@ impl App {
         self.loading = true;
         self.render_chat();
         let old = before.is_some();
-        go(async move { let r = c.history(&ch, before.as_deref(), 50).await; (ch, r) }, move |a, (ch, r)| {
+        go(async move { let r = c.history(&ch, before.as_deref(), 50).await; (ch, before, r) }, move |a, (ch, before, r)| {
             let here = a.channel.as_ref() == Some(&(acc, ch.clone()));
             match r {
-                Ok(((m, u, mem), end)) => {
-                    if let Some(x) = a.acc_mut(acc) { x.state.add_history(&ch, m, u, mem, end) }
-                }
+                Ok((p, end)) => a.join(acc, &ch, p, before.as_ref(), end),
                 Err(e) => a.toast(&e.to_string()),
             }
             if here {
@@ -708,8 +734,9 @@ impl App {
         });
     }
 
-    fn mark_read(&mut self) {
-        if self.locked { return }
+    pub fn mark_read(&mut self) {
+        // What's on screen isn't the newest then.
+        if self.locked || self.in_past() { return }
         let Some((acc, ch)) = self.channel.clone() else { return };
         if !platform_focused(&self.ui) || self.ui.get_page() != "chat" { return }
         let Some(a) = self.acc_mut(acc) else { return };
@@ -737,13 +764,15 @@ impl App {
             return self.render_chat();
         }
         self.keep_draft();
-        let files = std::mem::take(&mut self.files);
+        let files: Vec<FilePart> = std::mem::take(&mut self.files).into_iter().map(|f| f.part).collect();
+        self.files_ui();
+        self.focus = None;
         self.serial += 1;
         // Fluxer allows 25 characters at most.
         let nonce = format!("{}{:04}", rl_core::now_ms(), self.serial % 10_000);
         let reply = match ctx { Some(Context::Reply(id)) => vec![rl_core::Reply { id, ..Default::default() }], _ => vec![] };
         let me = self.acc(acc).map(|a| a.state.me.clone()).unwrap_or_default();
-        let msg = Message { id: format!("pending-{nonce}"), channel: ch.clone(), author: me, content, time: rl_core::now_ms(), replies: reply, nonce: Some(nonce), ..Default::default() };
+        let msg = Message { id: format!("pending-{nonce}"), channel: ch.clone(), author: me, content, time: rl_core::now_ms(), attachments: files.iter().map(|f| rl_core::Attachment { name: f.name.clone(), size: f.data.len() as u64, ..Default::default() }).collect(), replies: reply, nonce: Some(nonce), ..Default::default() };
         self.pending.push(Pending { channel: (acc, ch), msg, files, failed: false });
         self.dispatch(self.pending.len() - 1);
         self.render_chat();
@@ -755,8 +784,10 @@ impl App {
         p.failed = false;
         let (acc, ch) = p.channel.clone();
         let nonce = p.msg.nonce.clone().unwrap_or_default();
+        let up = !p.files.is_empty();
         let out = OutMessage { content: p.msg.content.clone(), nonce: nonce.clone(), replies: p.msg.replies.iter().map(|r| r.id.clone()).collect(), ping_reply: true, files: p.files.clone() };
         let Some(c) = self.client(acc) else { self.pending[i].failed = true; return };
+        if up { self.watch_upload() }
         go(async move { let r = c.send(&ch, out).await; (ch, r) }, move |a, (ch, r)| {
             match r {
                 Ok((m, answer)) => {
@@ -858,13 +889,6 @@ impl App {
         self.ui.invoke_focus_composer();
     }
 
-    pub fn add_files(&mut self, mut files: Vec<FilePart>) {
-        if std::mem::take(&mut self.want_plugin) { if let Some(f) = files.pop() { self.plugin_file(f.data) } return }
-        self.files.extend(files);
-        self.files.truncate(10);
-        self.render_chat();
-    }
-
     fn react(&mut self, id: &str, k: &str) {
         let Some((acc, ch)) = self.channel.clone() else { return };
         let Some(a) = self.acc_mut(acc) else { return };
@@ -905,6 +929,7 @@ impl App {
         let mine = m.author == a.state.me && m.author_name.is_none();
         let mut v: Vec<(&str, bool, MenuFn)> = vec![];
         let c = || (ch.clone(), m.id.clone());
+        if self.list.is_some() { let i = m.id.clone(); v.push(("Go to this message", false, Box::new(move |x| x.jump(&i)))) }
         let builtin = a.cfg.net.full();
         let can = |c: Can| self.can(acc, c);
         let t = Target { message: m.id.clone(), channel: ch.clone(), ..self.target(acc, Some(&ch), Some(&m.author)) };
@@ -1000,7 +1025,7 @@ impl App {
     }
 
     /// Shows where a link really goes before leaving the app, unless the site is trusted.
-    fn link(&mut self, url: &str) {
+    pub fn link(&mut self, url: &str) {
         let Some(c) = safety::link(url) else { return self.toast("That isn't a web link") };
         if c.warnings.is_empty() && self.store.data.trusted_sites.contains(&c.host) { return platform::open_url(url) }
         let u = url.to_string();
@@ -1455,7 +1480,18 @@ impl App {
             "friend-no" => if let Some((x, u)) = self.split(a) { self.run(x, "", |c| async move { c.drop_friend(&u).await }) },
             "dm" => if let Some((x, u)) = self.split(a) { self.dm(x, u) },
             "profile" => self.profile(a),
-            "link" => self.link(a),
+            "link" => match a.strip_prefix(rl_core::markup::SPOILER) { Some(n) => self.uncover_one(b, n), None => self.link(a) },
+            "picture" => self.open_picture(a),
+            "uncover" => self.uncover_one(a, b),
+            "view-step" => self.view_step(if a == "-" { -1 } else { 1 }),
+            "view-save" => self.view_save(),
+            "view-web" => self.view_web(),
+            "view-closed" => self.view_closed(),
+            "jump" => self.jump(a),
+            "newest" => self.newest(),
+            "newer" => self.load_newer(),
+            "cover-file" => if let Ok(i) = a.parse() { self.cover_file(i) },
+            "file" if a.is_empty() => {}
             "file" => self.file(a, b),
             "react" => self.react(a, b),
             "vote" => {
@@ -1470,8 +1506,8 @@ impl App {
             "older" => {
                 if self.loading || self.list.is_some() { return }
                 let Some((x, c)) = self.state() else { return };
-                if x.state.complete.contains(c) { return }
-                let first = x.state.messages.get(c).and_then(|m| m.keys().next()).map(|k| k.1.clone());
+                if x.state.complete.contains(c) && self.stretch(x.id, c).0 == std::ops::Bound::Unbounded { return }
+                let first = self.on_screen().first().map(|m| m.id.clone());
                 if first.is_some() { self.load(first) }
             }
             "send" => self.send(a),
@@ -1480,7 +1516,7 @@ impl App {
             },
             "attach" if self.channel.as_ref().and_then(|c| self.acc(c.0)).is_some_and(|a| !a.cfg.net.full()) => self.toast("This network can't take files"),
             "attach" => { self.picking = cfg!(target_os = "android"); platform::pick_files() }
-            "drop-file" => { if let Ok(i) = a.parse::<usize>() { if i < self.files.len() { self.files.remove(i); } } self.render_chat() }
+            "drop-file" => { if let Ok(i) = a.parse::<usize>() { if i < self.files.len() { self.files.remove(i); } } self.files_ui(); self.render_chat() }
             "typed" => self.typed(a),
             "cancel-context" => { if matches!(self.context.take(), Some(Context::Edit(_))) { self.restore_draft() } else { self.keep_draft() } self.render_chat() }
             "emoji" => self.open_picker(None),
@@ -1698,7 +1734,8 @@ impl App {
             // Android's Back and the Escape key: undo one step at a time.
             "go-back" => {
                 if self.locked || self.ui.get_page() == "lock" && !self.ui.get_form_open() { if a == "leave" { platform::background() } return }
-                if self.ui.get_find_open() { self.ui.set_find_open(false) }
+                if self.ui.get_view_open() && !self.ui.get_form_open() && !self.ui.get_menu_open() { self.ui.set_view_open(false) }
+                else if self.ui.get_find_open() { self.ui.set_find_open(false) }
                 else if self.ui.get_picker_open() { self.ui.set_picker_open(false) }
                 else if self.ui.get_reader_open() && !self.ui.get_menu_open() { self.ui.set_reader_open(false) }
                 else if self.ui.get_compare_open() { self.ui.set_compare_open(false) }
@@ -1710,6 +1747,7 @@ impl App {
                 else if matches!(self.ui.get_page().as_str(), "plugins" | "connection" | "notices") { self.act("back-settings", "", "") }
                 else if self.ui.get_page() == "plugin" { self.act("plugins", "", "") }
                 else if self.list.is_some() { self.act("close-list", "", "") }
+                else if self.ui.get_page() == "chat" && self.ui.get_chat_open() && self.in_past() { self.newest() }
                 else if self.ui.get_page() != "chat" && !self.accs.is_empty() { self.act("back", "", "") }
                 else if self.ui.get_chat_open() && self.ui.get_page() == "chat" { self.ui.set_chat_open(false) }
                 else if a == "leave" { platform::background() }

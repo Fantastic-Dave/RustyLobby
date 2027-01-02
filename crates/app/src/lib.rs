@@ -8,6 +8,7 @@ mod everyday;
 mod fonts;
 mod network;
 mod pics;
+mod pictures;
 mod plugins;
 mod render;
 #[cfg(any(target_os = "android", test))]

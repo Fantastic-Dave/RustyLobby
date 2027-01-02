@@ -18,8 +18,8 @@ The gaps people coming from Discord would notice first.
 ### Writing
 
 - [x] Keep an unfinished message for each channel, also after a restart. *All*
-- [ ] Paste a picture, and drop files on the window. *All, desktop*
-- [ ] See a file before it's sent, mark it as a spoiler, and watch the upload's progress. *All*
+- [x] Paste a picture, and drop files on the window. *All, desktop*
+- [x] See a file before it's sent, mark it as a spoiler, and watch the upload's progress. *All*
 - [ ] Big uploads in pieces that carry on after a break. *Fluxer*
 - [ ] GIF picker. *Fluxer*
 - [ ] Sticker picker. *Fluxer*
@@ -32,14 +32,14 @@ The gaps people coming from Discord would notice first.
 
 ### Reading
 
-- [ ] Look at pictures inside the app, with zoom and save. They open in the browser now. *All*
+- [x] Look at pictures inside the app, with zoom and save. *All*
 - [ ] Play videos and sounds inside the app. *All*
 - [ ] Moving GIFs, emoji, stickers and avatars, with a switch to stop them. They stand still now. *All*
-- [ ] Jump to the message a reply, search result or pin belongs to, and back to the newest one. *All*
+- [x] Jump to the message a reply, search result or pin belongs to, and back to the newest one. *All*
 - [ ] Copy a link to a message, and open such links in the app. *Fluxer, Stoat*
 - [ ] See who reacted. *Fluxer, Stoat*
 - [ ] Colours in code blocks. *All*
-- [ ] Reveal one spoiler with a tap, not the whole message. *All*
+- [x] Reveal one spoiler with a tap, not the whole message. *All*
 - [ ] Pick several messages and delete them together. *Fluxer, Stoat*
 - [ ] Ask before showing age-restricted channels. *Fluxer, Stoat*
 
@@ -61,7 +61,8 @@ The gaps people coming from Discord would notice first.
 - [x] Quiet hours. *All*
 - [x] Hide what the message says. *All*
 - [ ] Choose the sound, and vibration on phones. *All*
-- [ ] Tap a notification to open that message, and answer from it on Android. *All*
+- [x] Tap a notification to open that message. *All*
+- [ ] Answer from a notification on Android. *All*
 - [ ] Unread count on the app's icon. *All, where the system can show one*
 
 ## 2. Calls

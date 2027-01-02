@@ -38,7 +38,7 @@ impl Me {
 }
 
 fn message(t: &str, files: Vec<FilePart>) -> OutMessage { OutMessage { content: t.into(), nonce: format!("n-{t}"), replies: vec!["1".into()], ping_reply: false, files } }
-fn file(n: &str) -> FilePart { FilePart { name: n.into(), mime: "text/plain".into(), data: vec![7; 300_000] } }
+fn file(n: &str) -> FilePart { FilePart { name: n.into(), mime: "text/plain".into(), data: vec![7; 300_000].into(), spoiler: n.starts_with('s'), ..Default::default() } }
 
 /// Every kind of request, and exactly what the network got.
 async fn check(have: &[Value], want: &[(&str, &str, &str, Value)]) {
@@ -63,7 +63,14 @@ fn fluxer() { run(async {
     let first = msgs.last().unwrap().id.clone();
     assert!(c.history("601", Some(&first), 1000).await.unwrap().1);
     a.st.add_history("601", vec![], vec![], vec![], true);
-    let (sent, _) = c.send("601", message("with files", vec![file("a.txt"), file("b.txt")])).await.unwrap();
+    // Around a message from long before what's loaded.
+    let old = c.history("601", Some(&c.history("601", None, 50).await.unwrap().0.0.iter().map(|m| m.id.clone()).min().unwrap()), 50).await.unwrap().0.0.into_iter().map(|m| m.id).min().unwrap();
+    let near: Vec<String> = c.around("601", &old, 20).await.unwrap().0.into_iter().map(|m| m.id).collect();
+    assert!(near.contains(&old) && near.iter().any(|i| *i < old) && near.iter().any(|i| *i > old), "{old} {near:?}");
+    let (f, g) = (file("a.txt"), file("s.txt"));
+    let gone = f.sent.clone();
+    let (sent, _) = c.send("601", message("with files", vec![f, g])).await.unwrap();
+    assert_eq!(gone.load(std::sync::atomic::Ordering::Relaxed), 300_000);
     let id = sent.unwrap().id;
     a.until("our own message", |m| m.st.messages["601"].values().any(|x| x.content == "with files")).await;
     assert_eq!(c.send("601", message("fail", vec![])).await.unwrap_err().to_string(), "You can't talk here.");
@@ -90,7 +97,7 @@ fn fluxer() { run(async {
     let l = log().await;
     let m = format!("/channels/601/messages/{id}");
     check(&l, &[
-        ("fluxer", "POST", "/channels/601/messages", json!({"content": "with files", "nonce": "n-with files", "_files": ["a.txt", "b.txt"], "message_reference": {"message_id": "1", "channel_id": "601"}, "attachments": [{"id": 0, "filename": "a.txt"}, {"id": 1, "filename": "b.txt"}]})),
+        ("fluxer", "POST", "/channels/601/messages", json!({"content": "with files", "nonce": "n-with files", "_files": ["a.txt", "SPOILER_s.txt"], "message_reference": {"message_id": "1", "channel_id": "601"}, "attachments": [{"id": 0, "filename": "a.txt"}, {"id": 1, "filename": "s.txt", "flags": 8}]})),
         ("fluxer", "PATCH", &m, json!({"content": "edited"})), ("fluxer", "DELETE", &m, Value::Null), ("fluxer", "PUT", &format!("{m}/reactions/gg:900/@me"), Value::Null), ("fluxer", "PUT", &format!("/channels/601/pins/{id}"), Value::Null),
         ("fluxer", "POST", "/channels/601/typing", Value::Null), ("fluxer", "POST", &format!("{m}/ack"), json!({"manual": true, "mention_count": 0})), ("fluxer", "PUT", &format!("/channels/601/polls/{id}/answers/@me"), json!({"answer_ids": [2]})),
         ("fluxer", "POST", "/users/@me/saved-messages", json!({"channel_id": "601", "message_id": id})), ("fluxer", "POST", &format!("{m}/threads"), json!({"name": "t"})), ("fluxer", "POST", "/reports/message", json!({"additional_info": "spam"})),
@@ -114,8 +121,10 @@ fn stoat() { run(async {
     let c = a.c.clone();
     let ((msgs, users, _), _) = c.history(ch, None, 50).await.unwrap();
     assert!(msgs.iter().any(|m| m.reactions.iter().any(|r| r.me)) && !users.is_empty(), "our own reactions are marked");
+    let one = msgs[msgs.len() / 2].id.clone();
+    assert!(c.around(ch, &one, 10).await.unwrap().0.iter().any(|m| m.id == one));
     a.st.add_history(ch, msgs, users, vec![], true);
-    let id = c.send(ch, message("with files", vec![file("a.txt"), file("b.txt")])).await.unwrap().0.unwrap().id;
+    let id = c.send(ch, message("with files", vec![file("a.txt"), file("s.txt")])).await.unwrap().0.unwrap().id;
     a.until("our own message", |m| m.st.messages[ch].values().any(|x| x.content == "with files")).await;
     c.edit(ch, &id, "edited").await.unwrap(); c.delete(ch, &id).await.unwrap(); c.react(ch, &id, "👍", false).await.unwrap(); c.pin(ch, &id, true).await.unwrap(); c.pin(ch, &id, false).await.unwrap();
     c.typing(ch).await.unwrap(); c.ack(ch, &id).await.unwrap(); c.report(ch, &id, "spam").await.unwrap();
@@ -132,7 +141,7 @@ fn stoat() { run(async {
     tokio::time::sleep(Duration::from_millis(500)).await;
     let l = log().await;
     let m = format!("/channels/{ch}/messages/{id}");
-    assert_eq!(l.iter().filter(|x| x[0] == "stoat-upload").map(|x| x[1].as_str().unwrap()).collect::<Vec<_>>(), ["a.txt", "b.txt"]);
+    assert_eq!(l.iter().filter(|x| x[0] == "stoat-upload").map(|x| x[1].as_str().unwrap()).collect::<Vec<_>>(), ["a.txt", "SPOILER_s.txt"]);
     check(&l, &[
         ("stoat", "POST", &format!("/channels/{ch}/messages"), json!({"content": "with files", "attachments": ["file1", "file1"], "replies": [{"id": "1", "mention": false, "fail_if_not_exists": false}]})),
         ("stoat", "PATCH", &m, json!({"content": "edited"})), ("stoat", "DELETE", &format!("{m}/reactions/👍"), Value::Null), ("stoat", "POST", &format!("{m}/pin"), Value::Null), ("stoat", "DELETE", &format!("{m}/pin"), Value::Null),
