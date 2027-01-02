@@ -81,6 +81,8 @@ Maximum also takes 25 dB more than Strong out of the pauses. Gate and Classic ar
 
 ## Not there yet
 
+What's planned, and in which order, is in the [roadmap](docs/ROADMAP.md). Besides that:
+
 - Passkeys inside the app itself. Phones only allow those for a site's own apps, so signing in goes through your browser.
 - IRC file transfers (DCC) are left out on purpose, because they show your address to the other person.
 - IRC, Mumble and the chat log while the app is swiped away on Android. They stay on while it's only in the background.
