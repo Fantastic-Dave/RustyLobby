@@ -1,0 +1,32 @@
+# The project's main copy is on https://git.fantasticdave.xyz. Work from machines that can't push there
+# goes to the branch `incoming` here, and this takes it on to `main` there. That server then updates
+# `main` on GitHub, which starts the builds.
+name: To the server
+
+on:
+  push:
+    branches: [incoming]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: to-server
+
+jobs:
+  push:
+    if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/incoming'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - env:
+          TOKEN: ${{ secrets.FORGEJO_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::warning::FORGEJO_TOKEN isn't set yet, so nothing was sent"; exit 0; fi
+          # Through the environment, so it's never part of a command.
+          login=$(printf 'dave:%s' "$TOKEN" | base64 -w0); echo "::add-mask::$login"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://git.fantasticdave.xyz/.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $login"
+          # Not forced: if main has moved on over there, this stops instead of undoing it.
+          git push https://git.fantasticdave.xyz/dave/RustyLobby.git HEAD:refs/heads/main
