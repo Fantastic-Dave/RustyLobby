@@ -9,7 +9,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chacha20poly1305::{aead::{rand_core::RngCore, Aead, KeyInit, OsRng, Payload}, XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs, path::{Path, PathBuf}};
+use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
 use zeroize::Zeroizing;
 
 const AAD: &[u8] = b"rusty-lobby vault 1";
@@ -60,14 +60,23 @@ pub struct Vault {
     sealed: Option<String>,
     salt: Option<String>,
     finger: Option<String>,
-    written: Option<(Vec<Account>, String)>,
+    written: Option<(Vec<Account>, String, Drafts)>,
     /// The proxy's password.
     proxy: String,
+    drafts: Drafts,
 }
+
+/// Unfinished messages by place.
+pub type Drafts = BTreeMap<String, String>;
 
 /// What's inside once there's more than accounts. Without it the older, plain list is written.
 #[derive(Serialize, Deserialize)]
-struct Inside { accounts: Vec<Account>, proxy: String }
+struct Inside {
+    accounts: Vec<Account>,
+    proxy: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    drafts: Drafts,
+}
 
 fn random<const N: usize>() -> [u8; N] {
     let mut b = [0; N];
@@ -99,12 +108,15 @@ fn combine(system: Option<&[u8]>, password: Option<&Key>) -> Key {
 
 impl Vault {
     pub fn new(dir: &Path) -> Self {
-        Vault { path: dir.join("vault.json"), key: None, sealed: None, salt: None, finger: None, written: None, proxy: String::new() }
+        Vault { path: dir.join("vault.json"), key: None, sealed: None, salt: None, finger: None, written: None, proxy: String::new(), drafts: Drafts::new() }
     }
 
     pub fn proxy(&self) -> &str { &self.proxy }
     /// Goes to disk with the next [`Vault::save`].
     pub fn set_proxy(&mut self, p: &str) { self.proxy = p.into() }
+    pub fn drafts(&self) -> &Drafts { &self.drafts }
+    /// As with the proxy, [`Vault::save`] writes them.
+    pub fn set_drafts(&mut self, d: Drafts) { self.drafts = d }
 
     fn file(&self) -> Option<File> {
         serde_json::from_slice(&fs::read(&self.path).ok()?).ok()
@@ -164,13 +176,14 @@ impl Vault {
         if nonce.len() != 24 { return Err(bad()) }
         let plain = XChaCha20Poly1305::new(key.as_slice().into()).decrypt(XNonce::from_slice(&nonce), Payload { msg: &un(&f.data)?, aad: AAD });
         let plain = Zeroizing::new(plain.map_err(|_| if f.salt.is_some() { Error::WrongPassword } else { bad() })?);
-        let (list, proxy) = match serde_json::from_slice::<Vec<Account>>(&plain) { Ok(l) => (l, String::new()), Err(_) => { let i: Inside = serde_json::from_slice(&plain).map_err(|_| bad())?; (i.accounts, i.proxy) } };
+        let (list, proxy, drafts) = match serde_json::from_slice::<Vec<Account>>(&plain) { Ok(l) => (l, String::new(), Drafts::new()), Err(_) => { let i: Inside = serde_json::from_slice(&plain).map_err(|_| bad())?; (i.accounts, i.proxy, i.drafts) } };
         self.key = Some(key);
         self.sealed = f.sealed;
         self.salt = f.salt;
         self.finger = f.finger;
-        self.written = Some((list.clone(), proxy.clone()));
+        self.written = Some((list.clone(), proxy.clone(), drafts.clone()));
         self.proxy = proxy;
+        self.drafts = drafts;
         Ok(Opened::Accounts(list))
     }
 
@@ -233,16 +246,16 @@ impl Vault {
         Ok(())
     }
 
-    /// Writes only when the accounts changed.
+    /// Writes only when something in it changed.
     pub fn save(&mut self, accounts: &[Account]) -> Result<(), Error> {
-        if self.written.as_ref().is_some_and(|w| w.0 == accounts && w.1 == self.proxy) || (self.written.is_none() && accounts.is_empty() && self.proxy.is_empty() && !self.path.exists()) { return Ok(()) }
+        if self.written.as_ref().is_some_and(|w| w.0 == accounts && w.1 == self.proxy && w.2 == self.drafts) || (self.written.is_none() && accounts.is_empty() && self.proxy.is_empty() && self.drafts.is_empty() && !self.path.exists()) { return Ok(()) }
         let Some(key) = &self.key else { return Ok(()) };
         let nonce = random::<24>();
-        let plain = Zeroizing::new(if self.proxy.is_empty() { serde_json::to_vec(accounts) } else { serde_json::to_vec(&Inside { accounts: accounts.to_vec(), proxy: self.proxy.clone() }) }.map_err(|e| Error::Other(e.to_string()))?);
+        let plain = Zeroizing::new(if self.proxy.is_empty() && self.drafts.is_empty() { serde_json::to_vec(accounts) } else { serde_json::to_vec(&Inside { accounts: accounts.to_vec(), proxy: self.proxy.clone(), drafts: self.drafts.clone() }) }.map_err(|e| Error::Other(e.to_string()))?);
         let data = XChaCha20Poly1305::new(key.as_slice().into()).encrypt(XNonce::from_slice(&nonce), Payload { msg: &plain, aad: AAD }).map_err(|_| Error::Other("Couldn't encrypt".into()))?;
         let f = File { v: 1, sealed: self.sealed.clone(), salt: self.salt.clone(), finger: self.finger.clone(), nonce: B64.encode(nonce), data: B64.encode(data) };
         crate::settings::write_private(&self.path, &serde_json::to_vec(&f).map_err(|e| Error::Other(e.to_string()))?).map_err(|e| Error::Other(e.to_string()))?;
-        self.written = Some((accounts.to_vec(), self.proxy.clone()));
+        self.written = Some((accounts.to_vec(), self.proxy.clone(), self.drafts.clone()));
         Ok(())
     }
 
@@ -251,6 +264,7 @@ impl Vault {
         if let Some(s) = self.file().and_then(|f| f.sealed).and_then(|s| B64.decode(s).ok()) { store.forget(&s) }
         let _ = fs::remove_file(&self.path);
         self.proxy.clear();
+        self.drafts.clear();
         let _ = self.fresh(store, None);
     }
 }
@@ -295,6 +309,25 @@ mod tests {
         // The file alone is useless on another machine.
         assert!(Vault::new(&d).open(&Works(RefCell::new(vec![7; 32])), None).is_err());
         assert!(Vault::new(&d).open(&Missing, None).is_err());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn drafts_are_encrypted_too() {
+        let (d, s) = (dir("g"), Works(RefCell::default()));
+        let mut v = Vault::new(&d);
+        v.open(&s, None).unwrap();
+        v.set_drafts([("fluxer||601".to_string(), "meet me at nine".to_string())].into());
+        v.save(&acc()).unwrap();
+        let raw = fs::read(d.join("vault.json")).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("nine") && !String::from_utf8_lossy(&raw).contains("601"));
+        v.save(&acc()).unwrap();
+        assert_eq!(fs::read(d.join("vault.json")).unwrap(), raw, "unchanged drafts must not write");
+        let mut n = Vault::new(&d);
+        assert_eq!(n.open(&s, None), Ok(Opened::Accounts(acc())));
+        assert_eq!(n.drafts()["fluxer||601"], "meet me at nine");
+        n.erase(&s);
+        assert!(n.drafts().is_empty());
         let _ = fs::remove_dir_all(d);
     }
 

@@ -85,7 +85,7 @@ impl App {
     }
 
     /// The network's name, or the account's when that network has several.
-    fn label(&self, a: &Acc) -> String {
+    pub fn label(&self, a: &Acc) -> String {
         if self.accs.iter().filter(|x| x.cfg.net == a.cfg.net).count() > 1 { format!("{} {}", a.cfg.net.label(), a.cfg.name) } else { a.cfg.net.label().into() }
     }
 
@@ -96,7 +96,7 @@ impl App {
     pub fn render_side(&mut self) {
         // Servers from every account share one strip.
         let list: Vec<(u32, Net, bool, rl_core::Id, String, Option<String>, bool, u32)> = self.accs.iter().flat_map(|a| {
-            a.state.server_order.iter().filter_map(|id| a.state.servers.get(id)).map(|s| (a.id, a.cfg.net, a.state.online, s.id.clone(), s.name.clone(), s.icon.clone(), a.state.server_unread(&s.id), a.state.server_mentions(&s.id))).collect::<Vec<_>>()
+            a.state.server_order.iter().filter_map(|id| a.state.servers.get(id)).map(|s| (a.id, a.cfg.net, a.state.online, s.id.clone(), s.name.clone(), s.icon.clone(), self.server_new(a, &s.id), a.state.server_mentions(&s.id))).collect::<Vec<_>>()
         }).collect();
         let servers = list.into_iter().map(|(acc, net, on, id, name, icon, unread, mentions)| {
             let (icon, has) = self.pic(icon.as_deref(), 128);
@@ -157,9 +157,14 @@ impl App {
         }
     }
 
-    fn row(&self, a: &Acc, c: &Channel) -> ChannelItem {
+    /// Something unread in a channel that isn't muted.
+    fn server_new(&self, a: &Acc, id: &str) -> bool {
+        a.state.channels.values().any(|c| c.server.as_deref() == Some(id) && c.kind != ChannelKind::Category && self.is_new(a.id, c))
+    }
+
+    pub fn row(&self, a: &Acc, c: &Channel) -> ChannelItem {
         let kind = match c.kind { ChannelKind::Text => 0, ChannelKind::Voice => 1, ChannelKind::Announcement => 2, ChannelKind::Forum => 3, ChannelKind::Thread => 4, ChannelKind::Link => 5, ChannelKind::Stage => 6, ChannelKind::Category => 10, _ => 20 };
-        ChannelItem { id: key(a.id, &c.id).into(), name: a.state.channel_name(c).into(), kind, unread: a.state.unread(c), mentions: a.state.mentions(&c.id) as i32, selected: self.channel.as_ref() == Some(&(a.id, c.id.clone())), presence: -1, depth: c.depth as i32, ..Default::default() }
+        ChannelItem { id: key(a.id, &c.id).into(), name: a.state.channel_name(c).into(), kind, unread: self.is_new(a.id, c), quiet: self.hushed(a.id, &c.id), draft: kind != 10 && self.has_draft(&rl_core::notice::place(&a.cfg, &c.id)) && self.channel.as_ref() != Some(&(a.id, c.id.clone())), mentions: a.state.mentions(&c.id) as i32, selected: self.channel.as_ref() == Some(&(a.id, c.id.clone())), presence: -1, depth: c.depth as i32, ..Default::default() }
     }
 
     fn server_rows(&mut self, acc: u32, id: &str) -> Vec<ChannelItem> {
@@ -172,7 +177,7 @@ impl App {
             for c in kids {
                 let r = self.row(a, c);
                 // A closed category still shows what needs attention.
-                if closed && !r.unread && !r.selected { continue }
+                if closed && !r.unread && r.mentions == 0 && !r.selected { continue }
                 out.push(r);
                 for t in a.state.threads(&c.id).into_iter().take(if c.kind == ChannelKind::Forum { 0 } else { 5 }) { out.push(self.row(a, t)) }
                 for v in a.state.voice_in(&c.id) {
@@ -496,6 +501,8 @@ impl App {
         } }.into());
         ui.set_set_images(s.load_images);
         ui.set_set_notify(s.notifications);
+        ui.set_set_drafts(s.keep_drafts);
+        ui.set_set_notices(if !s.notifications { "Off".into() } else if s.notices.quiet { format!("Quiet from {}", crate::everyday::CLOCK(s.notices.from)).into() } else { "Choose".into() });
         ui.set_set_noise(rl_core::settings::Noise::ALL.iter().find(|n| n.0 == s.noise).map_or("", |n| n.1).into());
         ui.set_set_stay(s.stay);
         ui.set_set_echo(s.echo_cancellation);

@@ -2,8 +2,10 @@
 
 pub mod altcha;
 pub mod catalogue;
+pub mod find;
 pub mod markup;
 pub mod model;
+pub mod notice;
 pub mod plugin;
 pub mod rest;
 pub mod settings;

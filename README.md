@@ -25,6 +25,9 @@ Everything is on the [releases page](https://github.com/Fantastic-Dave/RustyLobb
 - Watching and sharing screens, up to 1440p or 60 fps, with the sound of other programs.
 - Fluxer's stages, with raising a hand, invites to speak and the moderator's side of both.
 - Fluxer's direct (peer-to-peer) calls. The app asks first, because the others can see your IP address.
+- A quick switcher for servers, channels and people (Ctrl+K, or the magnifier above the channel list), and [keyboard shortcuts](#keyboard-shortcuts).
+- Mute a server or channel for a while or for good, or hear about every message in it. Words of your own that always notify, quiet hours, and notifications that don't say what was written. This is kept in the app and works on every network.
+- Unfinished messages stay in their channel, also after a restart.
 - Notifications after the window is closed. Android runs a small service for this, and desktops keep an icon near the clock.
 - 11 themes in the style of Discord, and 12 seasonal looks that change by date. Settings has a switch to turn them off.
 - Plugins, each closed off from the rest of the app (see below).
@@ -44,6 +47,23 @@ Settings, Plugins. Every network runs in a WebAssembly sandbox of its own: it ca
 TeamSpeak and Ventrilo aren't here, because both are closed: only their makers' own apps are meant to connect. How they talk to their servers isn't published, and TeamSpeak's terms forbid taking its software apart to find out.
 
 Only add others from people you trust. [How to write one](docs/PLUGINS.md).
+
+## Keyboard shortcuts
+
+| Keys | |
+|---|---|
+| Ctrl+K | Go to a server, channel or person |
+| Ctrl+F | Search this channel |
+| Alt+Up, Alt+Down | Channel above or below. With Shift, only those with something new |
+| Ctrl+Alt+Up, Ctrl+Alt+Down | Server above or below |
+| Alt+Left, Alt+Right | Back and forward |
+| Up, in an empty box | Edit your last message |
+| Ctrl+E, Ctrl+Shift+U | Emoji, attach a file |
+| Ctrl+Shift+M, Ctrl+Shift+D | Mute and deafen yourself in a call |
+| Ctrl+comma, Ctrl+plus, Ctrl+minus | Settings, text size |
+| Ctrl+/ | This list, in the app |
+
+They work while the app is in front. On a phone, hold a server or channel for its menu.
 
 ## Proxies, Tor and VPNs
 
@@ -95,7 +115,7 @@ The app talks only to the servers you sign in to and their voice and picture ser
 Files are in `~/.config/rusty-lobby` on Linux and `%APPDATA%\rusty-lobby` on Windows, readable only by your user:
 
 - `settings.json`: your choices. No sign-ins.
-- `vault.json`: your sign-ins and proxy password, encrypted with XChaCha20-Poly1305.
+- `vault.json`: your sign-ins, proxy password and unfinished messages, encrypted with XChaCha20-Poly1305.
 - `plugins`: plugins you added, and what they keep. The chat log isn't encrypted.
 
 Unless you turn on the chat log, messages, pictures and logs are kept in memory and never written to disk. The two files are written only when something in them changes, and quick changes are combined into one write.

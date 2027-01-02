@@ -5962,7 +5962,7 @@ dependencies = [
 
 [[package]]
 name = "rl-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -5988,7 +5988,7 @@ dependencies = [
 
 [[package]]
 name = "rl-denoise"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "nnnoiseless",
  "realfft",
@@ -5996,7 +5996,7 @@ dependencies = [
 
 [[package]]
 name = "rl-net"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -6024,7 +6024,7 @@ dependencies = [
 
 [[package]]
 name = "rl-voice"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "env_logger",
  "futures-util",
@@ -6211,7 +6211,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty-lobby"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "android_logger",
  "arboard",

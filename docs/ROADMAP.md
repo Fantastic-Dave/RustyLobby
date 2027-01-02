@@ -9,13 +9,15 @@ Made in January 2027 by going through a list of Discord's features and comparing
 
 Everything here follows the same rules as the rest: written in Rust, few writes to disk, low CPU and memory use, no telemetry, nothing that needs Microsoft Edge.
 
+Ticked ones are done. The first came with 0.6.0.
+
 ## 1. Everyday use
 
 The gaps people coming from Discord would notice first.
 
 ### Writing
 
-- [ ] Keep an unfinished message for each channel, also after a restart. *All*
+- [x] Keep an unfinished message for each channel, also after a restart. *All*
 - [ ] Paste a picture, and drop files on the window. *All, desktop*
 - [ ] See a file before it's sent, mark it as a spoiler, and watch the upload's progress. *All*
 - [ ] Big uploads in pieces that carry on after a break. *Fluxer*
@@ -43,20 +45,21 @@ The gaps people coming from Discord would notice first.
 
 ### Finding things
 
-- [ ] Quick switcher (Ctrl+K) for servers, channels and people. *All*
-- [ ] Keyboard shortcuts, with a list of them. *All, desktop*
+- [x] Quick switcher (Ctrl+K) for servers, channels and people. *All*
+- [x] Keyboard shortcuts, with a list of them. *All, desktop*
 - [ ] Search a whole server or everything, by person, date, and what a message has. One channel at a time now. *Fluxer, and Stoat one channel at a time*
 - [ ] A page with every mention of you. *Fluxer, and what has arrived since the start elsewhere*
 - [ ] The list of messages saved for later. They can be saved now, but not listed. *Fluxer*
-- [ ] Back and forward. *All*
+- [x] Back and forward. *All*
 
 ### Notifications
 
-- [ ] All messages, mentions only or nothing, for each server and channel. *Fluxer, Stoat, and kept in the app elsewhere*
-- [ ] Mute a server or channel for a while or for good. *All*
-- [ ] Notify for words you choose. *All*
-- [ ] Quiet hours. *All*
-- [ ] Hide what the message says. *All*
+- [x] All messages, mentions only or nothing, for each server and channel. Kept in the app for now. *All*
+- [ ] Use and change the choices made on Fluxer and Stoat themselves, so they're the same everywhere. *Fluxer, Stoat*
+- [x] Mute a server or channel for a while or for good. *All*
+- [x] Notify for words you choose. *All*
+- [x] Quiet hours. *All*
+- [x] Hide what the message says. *All*
 - [ ] Choose the sound, and vibration on phones. *All*
 - [ ] Tap a notification to open that message, and answer from it on Android. *All*
 - [ ] Unread count on the app's icon. *All, where the system can show one*

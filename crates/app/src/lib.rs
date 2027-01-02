@@ -4,6 +4,7 @@ slint::include_modules!();
 
 pub mod app;
 mod calls;
+mod everyday;
 mod fonts;
 mod network;
 mod pics;

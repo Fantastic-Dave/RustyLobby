@@ -120,6 +120,9 @@ pub struct Settings {
     pub season_preview: Option<Season>,
     pub load_images: bool,
     pub notifications: bool,
+    pub notices: crate::notice::Notices,
+    /// Keeps unfinished messages after the app closes, encrypted with the sign-ins.
+    pub keep_drafts: bool,
     pub font_scale: f32,
     pub noise: Noise,
     /// Version 0.1's on and off switch, read once.
@@ -144,7 +147,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, font_scale: 1.0, noise: Noise::default(), noise_suppression: None, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), camera: String::new(), stay: true, lock_after: 60, share_fps: 30, share_height: 1080, share_audio: true, connection: Connection::default(), plugins: vec![] }
+        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, notices: Default::default(), keep_drafts: true, font_scale: 1.0, noise: Noise::default(), noise_suppression: None, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), camera: String::new(), stay: true, lock_after: 60, share_fps: 30, share_height: 1080, share_audio: true, connection: Connection::default(), plugins: vec![] }
     }
 }
 

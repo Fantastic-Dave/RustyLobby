@@ -5,10 +5,12 @@ export { Theme, PersonItem, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, 
 
 export struct ServerItem { key: string, name: string, initials: string, icon: image, has-icon: bool, net: string, net-name: string, net-colour: color, unread: bool, mentions: int, selected: bool, offline: bool }
 // kind: 0 text, 1 voice, 2 announcement, 3 forum, 4 thread, 5 link, 6 stage, 10 category, 20 private, 30 someone in voice
-export struct ChannelItem { id: string, name: string, kind: int, unread: bool, mentions: int, selected: bool, note: string, avatar: image, has-avatar: bool, initials: string, presence: int, speaking: bool, muted: bool, deaf: bool, live: bool, closed: bool, depth: int }
+export struct ChannelItem { id: string, name: string, kind: int, unread: bool, mentions: int, selected: bool, note: string, avatar: image, has-avatar: bool, initials: string, presence: int, speaking: bool, muted: bool, deaf: bool, live: bool, closed: bool, depth: int, quiet: bool, draft: bool }
 /// One noise filter in the comparison.
 export struct FilterRow { id: string, name: string, note: string, chosen: bool, playing: bool }
-export struct MenuItem { id: string, label: string, danger: bool }
+export struct MenuItem { id: string, label: string, danger: bool, chosen: bool }
+/// A place in the quick switcher. kind as in ChannelItem, and 50 for a server.
+export struct FindItem { kind: int, name: string, note: string, unread: bool, mentions: int, avatar: image, has-avatar: bool, initials: string }
 export struct PluginItem { id: string, name: string, about: string, note: string, on: bool }
 export struct PluginButton { id: string, label: string, danger: bool }
 export struct TileItem { id: string, name: string, avatar: image, has-avatar: bool, initials: string, speaking: bool, muted: bool, deaf: bool, live: bool, hand: bool, camera: bool, pic: image, has-pic: bool, feed: string, watching: bool }
@@ -31,6 +33,7 @@ component ServerButton inherits Rectangle {
     in property <ServerItem> s;
     callback clicked;
     callback menu;
+    property <bool> held;
     width: 68px; height: 56px;
     accessible-role: button;
     accessible-label: s.name + ", " + s.net-name;
@@ -40,22 +43,37 @@ component ServerButton inherits Rectangle {
     NetTag { x: 43px; y: 1px; net: s.net; colour: s.net-colour; }
     Badge { x: 58px - self.width; y: 36px; count: s.mentions; }
     t := TouchArea {
-        mouse-cursor: pointer; clicked => { root.clicked(); }
-        pointer-event(e) => { if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { root.menu(); } }
+        mouse-cursor: pointer; clicked => { if root.held { root.held = false; } else { root.clicked(); } }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.held = false; if e.button == PointerEventButton.right { root.menu(); } }
+        }
+        // Long press, the phone's right click.
+        Timer { interval: 420ms; running: t.pressed && !root.held; triggered => { root.held = true; root.menu(); } }
     }
+}
+
+component KindIcon inherits Icon {
+    in property <int> kind;
+    source: kind == 1 ? @image-url("icons/volume.svg") : kind == 2 ? @image-url("icons/horn.svg") : kind == 3 ? @image-url("icons/forum.svg") : kind == 4 ? @image-url("icons/thread.svg") : kind == 5 ? @image-url("icons/link.svg") : kind == 6 ? @image-url("icons/stage.svg") : @image-url("icons/hash.svg");
+    width: 18px; height: 18px;
 }
 
 component ChannelRow inherits Rectangle {
     in property <ChannelItem> c;
     callback clicked;
     callback menu;
+    property <bool> held;
     height: c.kind == 10 ? 34px : c.kind == 20 ? 48px : c.kind == 30 ? 34px : 38px;
     accessible-role: button;
-    accessible-label: c.name + (c.unread ? ", unread" : "");
+    accessible-label: c.name + (c.unread ? ", unread" : "") + (c.quiet ? ", muted" : "") + (c.draft ? ", unfinished message" : "");
     accessible-action-default => { root.clicked(); }
     t := TouchArea {
-        mouse-cursor: pointer; clicked => { root.clicked(); }
-        pointer-event(e) => { if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { root.menu(); } }
+        mouse-cursor: pointer; clicked => { if root.held { root.held = false; } else { root.clicked(); } }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.held = false; if e.button == PointerEventButton.right { root.menu(); } }
+        }
+        // Long press, the phone's right click.
+        Timer { interval: 420ms; running: t.pressed && !root.held; triggered => { root.held = true; root.menu(); } }
     }
     if c.kind == 10: HorizontalLayout {
         padding-left: 12px; padding-top: 10px; spacing: 4px;
@@ -67,10 +85,7 @@ component ChannelRow inherits Rectangle {
         background: c.selected ? Theme.active : t.has-hover ? Theme.hover : transparent;
         HorizontalLayout {
             padding-left: (c.kind == 30 ? 30px : c.kind == 4 ? 26px : 8px) + min(c.depth, 6) * 14px; padding-right: 8px; spacing: 8px;
-            if c.kind < 10: VerticalLayout { alignment: center; Icon {
-                source: c.kind == 1 ? @image-url("icons/volume.svg") : c.kind == 2 ? @image-url("icons/horn.svg") : c.kind == 3 ? @image-url("icons/forum.svg") : c.kind == 4 ? @image-url("icons/thread.svg") : c.kind == 5 ? @image-url("icons/link.svg") : c.kind == 6 ? @image-url("icons/stage.svg") : @image-url("icons/hash.svg");
-                width: 18px; height: 18px;
-            } }
+            if c.kind < 10: VerticalLayout { alignment: center; KindIcon { kind: c.kind; } }
             if c.kind >= 20: VerticalLayout { alignment: center; Rectangle {
                 width: c.kind == 30 ? 26px : 36px; height: self.width; border-radius: self.width / 2;
                 border-width: c.speaking ? 2px : 0px; border-color: Theme.good;
@@ -81,6 +96,8 @@ component ChannelRow inherits Rectangle {
                 Text { text: c.name; color: c.selected || c.unread ? Theme.text : Theme.muted; font-size: Theme.body; font-weight: c.unread ? 700 : 500; overflow: elide; }
                 if c.note != "": Text { text: c.note; color: Theme.muted; font-size: Theme.small; overflow: elide; }
             }
+            if c.draft: VerticalLayout { alignment: center; Icon { source: @image-url("icons/pencil.svg"); width: 15px; height: 15px; } }
+            if c.quiet && c.kind != 10: VerticalLayout { alignment: center; Icon { source: @image-url("icons/bell-off.svg"); width: 15px; height: 15px; opacity: 0.8; } }
             if c.live: VerticalLayout { alignment: center; Rectangle { height: 17px; border-radius: 4px; background: #c0353a; HorizontalLayout { padding-left: 5px; padding-right: 5px; Text { text: "LIVE"; color: white; font-size: 10px; font-weight: 800; vertical-alignment: center; } } } }
             if c.muted: VerticalLayout { alignment: center; Icon { source: @image-url("icons/mic-off.svg"); width: 15px; height: 15px; } }
             if c.deaf: VerticalLayout { alignment: center; Icon { source: @image-url("icons/ear-off.svg"); width: 15px; height: 15px; } }
@@ -226,6 +243,13 @@ export component App inherits Window {
     in-out property <[FormField]> form-fields;
     in-out property <bool> form-open;
     in-out property <bool> picker-open;
+    in-out property <bool> find-open;
+    in-out property <[FindItem]> found;
+    in-out property <int> find-at;
+    in-out property <[FormField]> notice-fields;
+    in property <[FormField]> notice-places;
+    in property <string> set-notices;
+    in property <bool> set-drafts;
 
     in-out property <bool> compare-open;
     in property <[FilterRow]> compare-rows;
@@ -299,9 +323,13 @@ export component App inherits Window {
 
     /// Every action, by name. Keeps the screens free of logic.
     callback act(string, string, string);
+    /// A key with Ctrl, Alt and Shift. True when it's one of the shortcuts.
+    pure callback hot(string, bool, bool, bool) -> bool;
     callback message-menu(MsgItem);
     callback pick-chip(Chip);
     public function to-end() { list.to-end(); }
+    /// After a list with a text box in it was replaced, for the same reason as below.
+    public function focus-keys() { keys.focus(); }
     public function focus-composer() { comp.focus(); comp.cursor-end(); }
 
     property <bool> wide: root.width >= 760px;
@@ -315,13 +343,18 @@ export component App inherits Window {
     changed page => { keys.focus(); root.act("page", "", ""); }
     changed chat-open => { keys.focus(); }
     changed add-step => { keys.focus(); }
-    changed menu-open => { if !root.menu-open { keys.focus(); } }
+    changed menu-open => { keys.focus(); }
     changed locked => { keys.focus(); }
     changed form-open => { keys.focus(); }
     changed picker-open => { keys.focus(); }
+    changed find-open => { if !root.find-open { keys.focus(); if root.desktop && root.page == "chat" && root.composer-hint != "" { comp.focus(); } } }
     changed reader-open => { keys.focus(); }
     changed compare-open => { keys.focus(); if !root.compare-open { root.act("compare-close", "", ""); } }
     keys := FocusScope {
+        capture-key-pressed(e) => {
+            if (e.modifiers.control || e.modifiers.alt) && root.hot(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift) { return accept; }
+            reject
+        }
         key-pressed(e) => {
             if e.text == Key.Back { root.act("go-back", "leave", ""); return accept; }
             if e.text == Key.Escape { root.act("go-back", "", ""); return accept; }
@@ -360,6 +393,7 @@ export component App inherits Window {
                             HorizontalLayout {
                                 padding-left: 16px; padding-right: 6px;
                                 Text { text: root.side-title; color: Theme.text; font-size: 16px * Theme.scale; font-weight: 700; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/search.svg"); label: "Go to a server, channel or person"; clicked => { root.act("find", "", ""); } } }
                                 VerticalLayout { alignment: center; IconButton { icon: root.side-title == "Messages" ? @image-url("icons/people.svg") : @image-url("icons/more.svg"); label: root.side-title == "Messages" ? "Friends" : "Server options"; clicked => { root.act(root.side-title == "Messages" ? "friends" : "server-menu", "", ""); } } }
                             }
                         }
@@ -462,6 +496,7 @@ export component App inherits Window {
                         height: self.visible ? self.preferred-height : 0px;
                         hint: root.composer-hint; context: root.context; files: root.files; chips: root.chips; enter-sends: root.desktop;
                         send => { root.act("send", self.text, ""); }
+                        edit-last => { root.act("edit-last", "", ""); }
                         attach => { root.act("attach", "", ""); }
                         emoji => { root.act("emoji", "", ""); }
                         cancel-context => { root.act("cancel-context", "", ""); }
@@ -643,6 +678,21 @@ export component App inherits Window {
                 } } }
             }
 
+            if root.page == "notices": VerticalLayout {
+                Header { title: "Notifications"; back => { root.act("back-settings", "", ""); } }
+                ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; HorizontalLayout { alignment: center; VerticalLayout {
+                    width: min(root.wide ? root.width - 350px : root.width - 32px, 620px); alignment: start; spacing: 12px; padding-bottom: 40px;
+                    for f in root.notice-fields: FieldRow { f: f; value <=> f.value; edited(t) => { root.act("notice", f.id, t); } pick => { root.act("field-pick", "notice", f.id); } }
+                    Rectangle { height: 8px; }
+                    Section { text: "Servers and channels with their own choice"; }
+                    if root.notice-places.length == 0: Text { text: "None yet. " + (root.desktop ? "Right-click" : "Open") + " a server or channel" + (root.desktop ? "" : "'s menu") + " and pick Notifications to mute it, or to hear about every message."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
+                    for p in root.notice-places: Rectangle { height: 56px; border-radius: 10px; background: Theme.card; HorizontalLayout { padding: 8px; padding-left: 14px; spacing: 8px;
+                        VerticalLayout { alignment: center; horizontal-stretch: 1; Text { text: p.label; color: Theme.text; font-size: Theme.body; font-weight: 600; overflow: elide; } Text { text: p.note; color: Theme.muted; font-size: Theme.small; overflow: elide; } }
+                        Btn { text: "Reset"; clicked => { root.act("notice-reset", p.id, ""); } }
+                    } }
+                } } }
+            }
+
             if root.page == "settings": VerticalLayout {
                 Header { title: "Settings"; back => { root.act("back", "", ""); } }
                 ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; HorizontalLayout { alignment: center; sv := VerticalLayout {
@@ -689,7 +739,8 @@ export component App inherits Window {
                     Rectangle { height: 8px; }
                     Section { text: "Chat"; }
                     Toggle { label: "Load pictures"; note: "Turn off to save data."; on: root.set-images; toggled(b) => { root.act("set", "images", b ? "1" : ""); } }
-                    Toggle { label: "Notifications"; note: "For direct messages and mentions."; on: root.set-notify; toggled(b) => { root.act("set", "notify", b ? "1" : ""); } }
+                    HorizontalLayout { spacing: 8px; Text { text: "Notifications and quiet hours"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; wrap: word-wrap; } Btn { text: root.set-notices; clicked => { root.act("notices", "", ""); } } }
+                    Toggle { label: "Keep unfinished messages"; note: "They're there again after a restart, encrypted with your sign-ins."; on: root.set-drafts; toggled(b) => { root.act("set", "drafts", b ? "1" : ""); } }
                     Toggle { label: root.desktop ? "Keep running when I close the window" : "Stay connected when the app is closed"; note: root.desktop ? "Notifications keep coming. The icon near the clock opens or quits the app." : "Notifications keep coming. Android shows a small notice while this is on, and it uses some battery."; on: root.set-stay; toggled(b) => { root.act("set", "stay", b ? "1" : ""); } }
                     if !root.desktop && root.set-stay: Btn { text: "Let it run in battery saving"; clicked => { root.act("battery", "", ""); } }
 
@@ -709,6 +760,7 @@ export component App inherits Window {
 
                     Rectangle { height: 8px; }
                     Section { text: "Everything else"; }
+                    if root.desktop: Btn { text: "Keyboard shortcuts"; clicked => { root.act("keys", "", ""); } }
                     Text { text: "The API console reaches every request Fluxer and Stoat offer, including the ones without a screen of their own."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
                     Btn { text: "Open the API console"; clicked => { root.act("console", "", ""); } }
                     Rectangle { height: 8px; }
@@ -779,6 +831,49 @@ export component App inherits Window {
                             et := TouchArea { mouse-cursor: pointer; clicked => { root.act("emoji-pick", e.insert, ""); } }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if root.find-open: Rectangle {
+        background: #00000099;
+        TouchArea { clicked => { root.find-open = false; } }
+        Rectangle {
+            y: root.wide ? max(root.top-gap + 12px, root.height * 0.14) : root.top-gap + 8px;
+            width: min(root.width - 16px, 540px); height: min(root.height - self.y - root.bottom-gap - 12px, 68px + max(1, root.found.length) * 48px + 12px, 500px);
+            background: Theme.side; border-radius: 14px; clip: true;
+            TouchArea { }
+            VerticalLayout { padding: 12px; spacing: 8px;
+                // Takes the arrows before the text box does.
+                FocusScope { height: 44px;
+                    capture-key-pressed(e) => {
+                        if e.text == Key.DownArrow { root.find-at = root.found.length == 0 ? 0 : mod(root.find-at + 1, root.found.length); return accept; }
+                        if e.text == Key.UpArrow { root.find-at = root.found.length == 0 ? 0 : mod(root.find-at - 1 + root.found.length, root.found.length); return accept; }
+                        reject
+                    }
+                    fnd := Field { hint: "Where to? @ for people, # for channels"; edited(t) => { root.act("find-search", t, ""); } accepted => { root.act("find-go", root.find-at, ""); } init => { self.focus(); } }
+                }
+                fnl := Flickable { vertical-stretch: 1; content-height: root.found.length * 48px;
+                    property <int> at: root.find-at;
+                    changed at => { if self.at * 48px < -self.content-y { self.content-y = -self.at * 48px; } else if (self.at + 1) * 48px > self.height - self.content-y { self.content-y = self.height - (self.at + 1) * 48px; } }
+                    for f[i] in root.found: Rectangle {
+                        y: i * 48px; height: 48px; width: 100%; border-radius: 8px; background: i == root.find-at ? Theme.active : fa.has-hover ? Theme.hover : transparent;
+                        accessible-role: button; accessible-label: f.name + ", " + f.note; accessible-action-default => { fa.clicked(); }
+                        HorizontalLayout { padding-left: 8px; padding-right: 10px; spacing: 10px;
+                            VerticalLayout { alignment: center; Rectangle { width: 32px; height: 32px;
+                                if f.kind < 10: KindIcon { kind: f.kind; }
+                                if f.kind >= 20: Avatar { size: 32px; radius: f.kind == 50 ? 9px : 16px; source: f.avatar; loaded: f.has-avatar; initials: f.initials; }
+                            } }
+                            VerticalLayout { alignment: center; horizontal-stretch: 1;
+                                Text { text: f.name; color: Theme.text; font-size: Theme.body; font-weight: f.unread ? 700 : 500; overflow: elide; }
+                                if f.note != "": Text { text: f.note; color: Theme.muted; font-size: Theme.small; overflow: elide; }
+                            }
+                            VerticalLayout { alignment: center; Badge { count: f.mentions; } }
+                        }
+                        fa := TouchArea { mouse-cursor: pointer; clicked => { root.act("find-go", i, ""); } }
+                    }
+                    if root.found.length == 0: Text { y: 0; height: 48px; text: fnd.value == "" ? "Type a name" : "Nothing by that name"; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
                 }
             }
         }
@@ -869,7 +964,8 @@ export component App inherits Window {
                     if root.menu-title != "": Text { text: root.menu-title; color: Theme.muted; font-size: Theme.small; font-weight: 600; height: 30px; vertical-alignment: center; overflow: elide; }
                     for m in root.menu-items: Rectangle { height: 46px; border-radius: 8px; background: mt.has-hover ? Theme.hover : transparent;
                         accessible-role: button; accessible-label: m.label; accessible-action-default => { mt.clicked(); }
-                        Text { x: 12px; width: parent.width - 24px; text: m.label; color: m.danger ? Theme.danger : Theme.text; font-size: Theme.body; overflow: elide; }
+                        if m.chosen: Icon { x: parent.width - 32px; source: @image-url("icons/check.svg"); tint: Theme.accent; }
+                        Text { x: 12px; width: parent.width - (m.chosen ? 48px : 24px); text: m.label; color: m.danger ? Theme.danger : Theme.text; font-size: Theme.body; overflow: elide; }
                         mt := TouchArea { mouse-cursor: pointer; clicked => { root.menu-open = false; root.act("menu", m.id, ""); } }
                     }
                 }

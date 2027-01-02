@@ -67,6 +67,7 @@ impl App {
         }
         v.push(f("interface", "Network interface", if c.interface.is_empty() { ANY.into() } else { c.interface.clone() }, "", 2, "Pick your VPN and nothing is ever sent any other way. If it goes down, everything stops until it's back, calls included."));
         self.ui.set_conn_fields(ModelRc::new(VecModel::from(v)));
+        self.ui.invoke_focus_keys();
     }
 
     fn conn_read(&mut self) {

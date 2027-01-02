@@ -240,6 +240,7 @@ export component Composer inherits Rectangle {
     in property <bool> enter-sends;
     in-out property <string> text <=> i.text;
     callback send;
+    callback edit-last;
     callback attach;
     callback emoji;
     callback cancel-context;
@@ -303,6 +304,7 @@ export component Composer inherits Rectangle {
                         edited => { root.typed(self.text); }
                         key-pressed(e) => {
                             if e.text == Key.Return && root.enter-sends && !e.modifiers.shift { root.send(); return accept; }
+                            if e.text == Key.UpArrow && i.text == "" && root.context == "" && !e.modifiers.alt && !e.modifiers.control { root.edit-last(); return accept; }
                             if e.text == Key.Escape && root.context != "" { root.cancel-context(); return accept; }
                             reject
                         }

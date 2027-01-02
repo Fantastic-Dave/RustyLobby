@@ -2,7 +2,7 @@
 //! comes back through [`go`].
 
 use crate::{pics::Pics, platform, App as Ui, *};
-use rl_core::{plugin::{self, api::{Can, Field, Place, Req, SeenKind, Target}}, safety, settings::{Account, Store}, theme, vault::{self, Opened, Vault}, catalogue::{self, Endpoint}, Client, Event, FilePart, Id, Login, Message, Net, OutMessage, Presence, Relation, StageRole, State};
+use rl_core::{notice::{Level, Notices}, plugin::{self, api::{Can, Field, Place, Req, SeenKind, Target}}, safety, settings::{Account, Store}, theme, vault::{self, Opened, Vault}, catalogue::{self, Endpoint}, Client, Event, FilePart, Id, Login, Message, Net, OutMessage, Presence, Relation, StageRole, State};
 use rl_voice::{Feed, Source, Voice};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::{cell::RefCell, collections::{HashMap, HashSet}, future::Future, rc::Rc, sync::OnceLock, time::{Duration, Instant}};
@@ -163,6 +163,14 @@ pub struct App {
     pub conn_pass: String,
     /// The next file picked is a plugin.
     want_plugin: bool,
+    /// Unfinished messages by place, and what each answers.
+    pub drafts: HashMap<String, (String, Option<Id>)>,
+    pub drafts_soon: bool,
+    /// Channels in the order they were opened, and where in that we are.
+    pub past: Vec<(u32, Id)>,
+    pub at: usize,
+    /// What the switcher is showing.
+    pub found: Vec<crate::everyday::Spot>,
 }
 
 #[derive(Default)]
@@ -206,13 +214,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     // Deferred, because an action can change the very list that raised it.
     ui.on_act(|v, a, b| later(move |app| app.act(&v, &a, &b)));
+    ui.on_hot(|t, c, a, s| crate::everyday::shortcut(&t, c, a, s).map(|w| later(move |x| x.act("hot", w, ""))).is_some());
     ui.on_message_menu(|m| later(move |app| app.message_menu(&m.id)));
     ui.on_pick_chip(|c| later(move |app| app.pick_chip(&c.insert)));
     let handle = ui.clone_strong();
     let mut app = App {
         ui, store, vault, accs: vec![], next: 1, pics: Pics::new(rl_core::rest::media_client()), http, server: None, channel: None, last_channel: HashMap::new(), closed: HashSet::new(), loading: false, list: None, context: None, files: vec![], pending: vec![],
         reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, check: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_all: vec![], api_net: Net::FLUXER, api_open: None, models, cache: HashMap::new(), pic_timer: false, save_soon: false, video_on: true, locked: false, asking: false, picking: false, left: None,
-        known: vec![], hooks: vec![], passed: Default::default(), plugin_open: String::new(), add_fields: vec![], form_fields: vec![], last_target: Target::default(), reading: String::new(), conn: Default::default(), conn_pass: String::new(), want_plugin: false,
+        known: vec![], hooks: vec![], passed: Default::default(), plugin_open: String::new(), add_fields: vec![], form_fields: vec![], last_target: Target::default(), reading: String::new(), conn: Default::default(), conn_pass: String::new(), want_plugin: false, drafts: HashMap::new(), drafts_soon: false, past: vec![], at: 0, found: vec![],
     };
     app.apply_theme(true);
     app.load_plugins();
@@ -228,6 +237,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let r = platform::run(&handle);
     with(|a| {
         a.end_call();
+        a.save_drafts();
         a.flush();
         a.hooks.clear();
         // Lets plugins say goodbye before their connections go.
@@ -338,7 +348,7 @@ impl App {
                     continue;
                 }
                 Event::Show(x) => { let n = self.acc(id).and_then(|a| Some(a.cfg.net.id())).unwrap_or_default(); self.plugin_says(Some(id), n, x.clone()); continue }
-                Event::Notify { title, text } => { platform::notify(title, text); continue }
+                Event::Notify { title, text } => { self.tell(title, text); continue }
                 Event::Account(t) => { if let Some(a) = self.acc_mut(id) { a.cfg.token = t.clone() } self.save_accounts(); continue }
                 Event::Message { msg, .. } => {
                     chat |= here.as_ref() == Some(&msg.channel);
@@ -395,7 +405,7 @@ impl App {
         let Some(a) = self.acc(id) else { return };
         let seen = self.channel.as_ref() == Some(&(id, m.channel.clone())) && self.ui.window().is_visible() && self.ui.get_page() == "chat" && platform_focused(&self.ui);
         if seen { return }
-        if let Some((title, text)) = note(&a.state, a.presence, m) { platform::notify(&title, &text) }
+        if let Some((title, text)) = note(&a.state, a.presence, m, &self.store.data.notices, &a.cfg) { platform::notify(&title, &text) }
     }
 
     /// Opens the saved sign-ins and connects them.
@@ -403,6 +413,7 @@ impl App {
         match self.vault.open(&platform::Keys, password) {
             Ok(Opened::Accounts(list)) => {
                 // Early builds kept sign-ins with the settings. They move into the vault once.
+                self.load_drafts();
                 self.use_route();
                 let old = std::mem::take(&mut self.store.data.accounts);
                 let moved = !old.is_empty();
@@ -445,6 +456,7 @@ impl App {
                 Ok(k) if a.vault.keeps() => if a.vault.key().is_some_and(|now| *now == *k) { a.uncover() },
                 Ok(k) => match a.vault.open_with(&k) {
                     Ok(Opened::Accounts(list)) => {
+                        a.load_drafts();
                         a.use_route();
                         for cfg in list { a.add_account(cfg) }
                         a.home();
@@ -474,6 +486,7 @@ impl App {
         self.ui.set_compare_open(false);
         self.ui.set_picker_open(false);
         self.ui.set_reader_open(false);
+        self.ui.set_find_open(false);
         self.ui.set_lock_note("".into());
         self.ui.set_locked(true);
         self.lock_ui();
@@ -567,7 +580,7 @@ impl App {
         let (mut items, last) = { let mut i = items; let l = i.split_off(at); (i, l) };
         items.extend(more.into_iter().zip(&names).map(|((_, d, f), n)| (n.as_str(), d, f)));
         items.extend(last);
-        let rows: Vec<MenuItem> = items.iter().enumerate().map(|(i, (l, d, _))| MenuItem { id: i.to_string().into(), label: (*l).into(), danger: *d }).collect();
+        let rows: Vec<MenuItem> = items.iter().enumerate().map(|(i, (l, d, _))| MenuItem { id: i.to_string().into(), label: (*l).into(), danger: *d, chosen: false }).collect();
         self.menu = items.into_iter().map(|(_, _, f)| f).collect();
         self.ui.set_menu_title(title.into());
         self.ui.set_menu_items(ModelRc::new(VecModel::from(rows)));
@@ -648,12 +661,11 @@ impl App {
         }
         self.channel = Some((acc, id.into()));
         if let Some(s) = &c.server { self.last_channel.insert((acc, s.clone()), id.into()); self.server = Some((acc, s.clone())) }
+        self.trail(acc, id);
         self.list = None;
-        self.context = None;
         self.files.clear();
         self.cache.clear();
-        self.ui.set_draft("".into());
-        self.ui.set_chips(Default::default());
+        self.restore_draft();
         self.ui.set_page("chat".into());
         self.ui.set_chat_open(true);
         let st = &self.acc(acc).expect("checked above").state;
@@ -720,9 +732,11 @@ impl App {
         self.typed_at = None;
         if let Some(Context::Edit(id)) = ctx {
             if let Some(m) = self.acc_mut(acc).and_then(|a| a.state.msg_mut(&ch, &id)) { m.content = content.clone(); m.edited = true }
+            self.restore_draft();
             self.run(acc, "", |c| async move { c.edit(&ch, &id, &content).await });
             return self.render_chat();
         }
+        self.keep_draft();
         let files = std::mem::take(&mut self.files);
         self.serial += 1;
         // Fluxer allows 25 characters at most.
@@ -784,6 +798,7 @@ impl App {
     }
 
     fn typed(&mut self, text: &str) {
+        self.keep_draft();
         let Some((acc, ch)) = self.channel.clone() else { return };
         if !text.is_empty() && self.typed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(6)) {
             self.typed_at = Some(Instant::now());
@@ -838,6 +853,7 @@ impl App {
         let t = self.ui.get_draft().to_string();
         let cut = t.rfind(char::is_whitespace).map_or(0, |i| i + t[i..].chars().next().map_or(1, char::len_utf8));
         self.ui.set_draft(format!("{}{insert}", &t[..cut]).into());
+        self.keep_draft();
         self.ui.set_chips(Default::default());
         self.ui.invoke_focus_composer();
     }
@@ -899,11 +915,11 @@ impl App {
         }
         if m.system.is_none() && can(Can::Reply) {
             let i = m.id.clone();
-            v.push(("Reply", false, Box::new(move |x| { x.context = Some(Context::Reply(i)); x.render_chat(); x.ui.invoke_focus_composer() })));
+            v.push(("Reply", false, Box::new(move |x| { x.context = Some(Context::Reply(i)); x.keep_draft(); x.render_chat(); x.ui.invoke_focus_composer() })));
         }
         if mine && m.system.is_none() && can(Can::Edit) {
             let m = m.clone();
-            v.push(("Edit", false, Box::new(move |x| { let t = x.decode(acc, &m.content); x.context = Some(Context::Edit(m.id)); x.ui.set_draft(t.into()); x.render_chat(); x.ui.invoke_focus_composer() })));
+            v.push(("Edit", false, Box::new(move |x| x.start_edit(acc, &m))));
         }
         if !m.content.is_empty() {
             let t = m.content.clone();
@@ -1048,6 +1064,10 @@ impl App {
             let (i, last) = (d(), c.last_message.clone().unwrap_or_default());
             v.push(("Mark as read", false, Box::new(move |x| { if let Some(a) = x.acc_mut(acc) { a.state.apply(Event::Read { channel: i.clone(), last: last.clone(), mentions: 0 }) } x.render_side(); x.run(acc, "", |c| async move { c.ack(&i, &last).await }) })));
         }
+        if c.kind != rl_core::ChannelKind::Link {
+            let i = d();
+            v.push((if self.hushed(acc, &id) { "Notifications (muted)" } else { "Notifications" }, false, Box::new(move |x| x.notice_menu(acc, i))));
+        }
         if c.server.is_some() && !builtin && topic {
             let (i, t) = (d(), c.topic.clone());
             v.push(("Change the topic", false, Box::new(move |x| x.open_form("Change the topic", "", "Save", false, &[("Topic", &t)], Box::new(move |x, f| x.run(acc, "", |c| async move { c.edit_channel(&i, "", &f[0]).await }))))));
@@ -1096,6 +1116,8 @@ impl App {
             x.render_side();
             x.run(acc, "", |c| async move { for (ch, l) in list { c.ack(&ch, &l).await? } Ok(()) })
         })));
+        let i = d();
+        v.push((if self.hushed(acc, &id) { "Notifications (muted)" } else { "Notifications" }, false, Box::new(move |x| x.notice_menu(acc, i))));
         if builtin { for (label, voice) in [("Create a text channel", false), ("Create a voice channel", true)] {
             let i = d();
             v.push((label, false, Box::new(move |x| x.open_form(label, "", "Create", false, &[("Name", "")], Box::new(move |x, f| x.run(acc, "Channel created", |c| async move { c.create_channel(&i, f[0].trim(), voice).await }))))));
@@ -1460,7 +1482,7 @@ impl App {
             "attach" => { self.picking = cfg!(target_os = "android"); platform::pick_files() }
             "drop-file" => { if let Ok(i) = a.parse::<usize>() { if i < self.files.len() { self.files.remove(i); } } self.render_chat() }
             "typed" => self.typed(a),
-            "cancel-context" => { if matches!(self.context.take(), Some(Context::Edit(_))) { self.ui.set_draft("".into()) } self.render_chat() }
+            "cancel-context" => { if matches!(self.context.take(), Some(Context::Edit(_))) { self.restore_draft() } else { self.keep_draft() } self.render_chat() }
             "emoji" => self.open_picker(None),
             "emoji-search" => self.fill_picker(a),
             "emoji-pick" => {
@@ -1473,6 +1495,7 @@ impl App {
                         let name = self.state().and_then(|(x, _)| x.state.servers.values().flat_map(|s| &s.emojis).find(|e| e.id == id).map(|e| format!(":{}:", e.name)));
                         let t = format!("{}{} ", self.ui.get_draft(), name.unwrap_or_else(|| a.into()));
                         self.ui.set_draft(t.into());
+                        self.keep_draft();
                         self.ui.invoke_focus_composer();
                     }
                 }
@@ -1587,6 +1610,7 @@ impl App {
             "sign-out" => if let Ok(id) = a.parse::<u32>() {
                 self.open_form("Sign out of this account?", "", "Sign out", true, &[], Box::new(move |x, _| {
                     if let Some(c) = x.client(id) { rt().spawn(async move { let _ = c.logout().await; }); }
+                    x.forget_places(id);
                     x.forget(id);
                     x.render()
                 }))
@@ -1616,6 +1640,16 @@ impl App {
                 let v = [("720p, 15 fps", 720, 15), ("720p, 30 fps", 720, 30), ("1080p, 30 fps", 1080, 30), ("1080p, 60 fps", 1080, 60), ("1440p, 30 fps", 1440, 30)].into_iter().map(|(l, h, f)| { let b: MenuFn = Box::new(move |x| { x.store.data.share_height = h; x.store.data.share_fps = f; x.save(); x.settings_ui() }); (l, false, b) }).collect();
                 self.open_menu("Your network may lower this", v)
             }
+            "hot" => self.hot(a),
+            "find" => self.open_find(),
+            "find-search" => self.fill_find(a),
+            "find-go" => if let Ok(i) = a.parse() { self.find_go(i) },
+            "edit-last" => self.edit_last(),
+            "keys" => self.show_keys(),
+            "notices" => self.open_notices(),
+            "notice" => self.notice_set(a, b),
+            "notice-time" => self.notice_time(a),
+            "notice-reset" => self.notice_reset(a),
             "plugins" => { self.ui.set_page("plugins".into()); self.plugins_ui() }
             "plugin-open" => self.plugin_page(a),
             "plugin-toggle" => self.plugin_toggle(a),
@@ -1664,7 +1698,8 @@ impl App {
             // Android's Back and the Escape key: undo one step at a time.
             "go-back" => {
                 if self.locked || self.ui.get_page() == "lock" && !self.ui.get_form_open() { if a == "leave" { platform::background() } return }
-                if self.ui.get_picker_open() { self.ui.set_picker_open(false) }
+                if self.ui.get_find_open() { self.ui.set_find_open(false) }
+                else if self.ui.get_picker_open() { self.ui.set_picker_open(false) }
                 else if self.ui.get_reader_open() && !self.ui.get_menu_open() { self.ui.set_reader_open(false) }
                 else if self.ui.get_compare_open() { self.ui.set_compare_open(false) }
                 else if self.ui.get_menu_open() { self.ui.set_menu_open(false) }
@@ -1672,7 +1707,7 @@ impl App {
                 else if self.call.as_ref().is_some_and(|c| c.big.is_some()) && self.ui.get_page() == "call" { self.act("unwatch", "", "") }
                 else if self.ui.get_page() == "lock" { if a == "leave" { platform::background() } }
                 else if self.ui.get_page() == "console" { if self.api_open.is_some() { self.act("api-close", "", "") } else { self.act("back-settings", "", "") } }
-                else if matches!(self.ui.get_page().as_str(), "plugins" | "connection") { self.act("back-settings", "", "") }
+                else if matches!(self.ui.get_page().as_str(), "plugins" | "connection" | "notices") { self.act("back-settings", "", "") }
                 else if self.ui.get_page() == "plugin" { self.act("plugins", "", "") }
                 else if self.list.is_some() { self.act("close-list", "", "") }
                 else if self.ui.get_page() != "chat" && !self.accs.is_empty() { self.act("back", "", "") }
@@ -1688,6 +1723,7 @@ impl App {
             "lock-reset" => self.open_form("Forget everything?", "This removes your saved sign-ins from this device, and you sign in again.", "Remove them", true, &[], Box::new(|x, _| {
                 x.end_call();
                 x.vault.erase(&platform::Keys);
+                x.drafts.clear();
                 x.accs.clear();
                 (x.server, x.channel, x.list, x.left) = (None, None, None, None);
                 x.cache.clear();
@@ -1758,6 +1794,7 @@ impl App {
         if cfg!(target_os = "android") { if let Some(v) = self.call.as_ref().filter(|c| c.filming).and_then(|c| c.voice.as_ref()) { v.camera(None) } }
         self.check_video();
         plugin::flush_all();
+        self.save_drafts();
         self.flush()
     }
 
@@ -1804,6 +1841,7 @@ impl App {
             "images" => s.load_images = on,
             "notify" => s.notifications = on,
             "stay" => s.stay = on,
+            "drafts" => s.keep_drafts = on,
             "echo" => s.echo_cancellation = on,
             "gain" => s.auto_gain = on,
             "audio" => s.share_audio = on,
@@ -1811,6 +1849,8 @@ impl App {
             _ => return,
         }
         if k == "stay" { self.apply_stay() }
+        // Turning it off also removes what was kept.
+        if k == "drafts" { self.save_drafts() }
         self.save();
         self.apply_theme(on && matches!(k, "seasonal" | "effects"));
         self.settings_ui();
@@ -1826,14 +1866,21 @@ async fn current(id: u32, round: u32) -> bool {
 }
 
 /// What to show for a new message, or nothing when it isn't meant for us or we don't want to be disturbed.
-pub fn note(state: &State, presence: Presence, m: &Message) -> Option<(String, String)> {
+pub fn note(state: &State, presence: Presence, m: &Message, n: &Notices, a: &Account) -> Option<(String, String)> {
     let c = state.channels.get(&m.channel);
     let private = c.is_some_and(|c| c.kind.is_private());
     let blocked = state.users.get(&m.author).is_some_and(|u| u.relation == Relation::Blocked);
-    if m.author == state.me || blocked || matches!(presence, Presence::Dnd | Presence::Focus) || !(private || m.mentions.contains(&state.me)) { return None }
+    if m.author == state.me || blocked || matches!(presence, Presence::Dnd | Presence::Focus) || n.quiet_at(crate::everyday::minute()) || n.muted(a, state, &m.channel, rl_core::now_ms()) { return None }
+    let wanted = match c.map_or(Level::Mentions, |c| n.level(a, state, c)) {
+        Level::Nothing => false,
+        // Who came and went isn't worth a sound.
+        Level::All => private || m.system.is_none(),
+        Level::Mentions => m.mentions.contains(&state.me) || m.mention_all && n.everyone || m.system.is_none() && n.has_word(&m.content),
+    };
+    if !wanted { return None }
     let who = m.author_name.clone().unwrap_or_else(|| state.display_name(c.and_then(|c| c.server.as_deref()), &m.author));
     let title = match c { Some(c) if !private => format!("{who} in #{}", c.name), _ => who };
-    let text = if m.content.is_empty() { "Sent an attachment".into() } else { rl_core::markup::preview(&m.content, &render::Look { state, server: None, accent: 0 }) };
+    let text = if n.hide { "New message".into() } else if m.content.is_empty() { "Sent an attachment".into() } else { rl_core::markup::preview(&m.content, &render::Look { state, server: None, accent: 0 }) };
     Some((title, text))
 }
 

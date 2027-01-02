@@ -245,6 +245,7 @@ impl App {
     /// The suggestions of a field in one of the lists on screen.
     pub fn field_pick(&mut self, list: &str, id: &str) {
         if list == "conn" { return self.conn_pick(id) }
+        if list == "notice" { return self.notice_time(id) }
         let choices = match list {
             "plugin" => self.known.iter().find(|k| k.manifest.id == self.plugin_open).and_then(|k| k.manifest.settings.iter().find(|f| f.id == id)).map(|f| f.choices.clone()),
             _ => (if list == "add" { &self.add_fields } else { &self.form_fields }).iter().find(|f| f.id == id).map(|f| f.choices.clone()),
