@@ -10,7 +10,11 @@ extern "C" {
     fn lobby_sound_start(echo: bool, gain: bool, noise: bool, mic: Mic, play: Play) -> i32;
     fn lobby_sound_options(echo: bool, gain: bool, noise: bool);
     fn lobby_sound_stop();
+    fn lobby_next_volume(v: f64);
 }
+
+/// How loud the sound track that this thread switches on or off next should be: 1 is as it comes, 2 is twice that.
+pub fn next_volume(v: f32) { unsafe { lobby_next_volume(v.clamp(0.0, 10.0) as f64) } }
 
 /// Keeps calls on one network interface, given with its addresses right now. `None` leaves it to the system.
 /// `android` is that system's number for the network.

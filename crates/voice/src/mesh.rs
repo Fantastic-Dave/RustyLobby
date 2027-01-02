@@ -145,6 +145,7 @@ struct Mesh {
     deaf: bool,
     video: bool,
     silenced: HashSet<String>,
+    levels: crate::Levels,
     watching: HashSet<(String, Feed)>,
 }
 
@@ -163,7 +164,7 @@ pub(crate) async fn run(d: Direct, opts: Options, mut cmds: UnboundedReceiver<Cm
     let mut m = Mesh {
         me: d.connection, local: local.clone(), tx: tx.clone(), back, peers: HashMap::new(), early: HashMap::new(), version: v, tracks: json!({"t": "tracks", "v": v, "tracks": []}),
         config,
-        deaf: opts.deaf, video: true, silenced: HashSet::new(), watching: HashSet::new(),
+        deaf: opts.deaf, video: true, silenced: HashSet::new(), levels: Default::default(), watching: HashSet::new(),
     };
     let (mut media, mic) = Media::new(Out::Mesh(local.clone()), audio, opts, tx.clone()).await;
     let _ = tx.send(Event::Connected { mic });
@@ -177,6 +178,8 @@ pub(crate) async fn run(d: Direct, opts: Options, mut cmds: UnboundedReceiver<Cm
                 Some(Cmd::Signal { from, user, data }) => m.signal(from, user, data).await,
                 Some(Cmd::Deaf(on)) => { m.deaf = on; m.hearing() }
                 Some(Cmd::Silence(u, on)) => { if on { m.silenced.insert(u); } else { m.silenced.remove(&u); } m.hearing() }
+                Some(Cmd::Volume(u, screen, v)) => { m.levels.set(u, screen, v); m.hearing() }
+                Some(Cmd::Loud(v)) => { m.levels.all = v; m.hearing() }
                 Some(Cmd::Watch(u, f, on)) => { if on { m.watching.insert((u, f)); } else { m.watching.remove(&(u, f)); } m.wants() }
                 Some(Cmd::Video(on)) => { m.video = on; m.wants() }
                 _ => {}
@@ -473,7 +476,7 @@ impl Mesh {
     fn hearing(&self) {
         for p in self.peers.values() {
             let on = !self.deaf && !self.silenced.contains(&p.user);
-            for i in [MIC, SCREEN_SOUND] { if let Some(MediaStreamTrack::Audio(a)) = p.pc.as_ref().and_then(|pc| pc.slots.get(i)).and_then(|t| t.receiver().track()) { a.set_enabled(on); } }
+            for i in [MIC, SCREEN_SOUND] { if let Some(MediaStreamTrack::Audio(a)) = p.pc.as_ref().and_then(|pc| pc.slots.get(i)).and_then(|t| t.receiver().track()) { crate::play(&a, on, self.levels.of(&p.user, i == SCREEN_SOUND)) } }
         }
     }
 

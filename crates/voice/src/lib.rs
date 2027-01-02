@@ -19,7 +19,7 @@ pub use camera::{cameras, Camera, PATTERN};
 pub use mesh::Direct;
 pub use packets::{Ear, Line, Packet};
 pub use check::{Check, CheckEvent};
-pub use mic::{level as mic_level, Kind, Noise};
+pub use mic::{door, meter as mic_meter, press, Kind, Noise};
 pub use share::{sources, Source, SourceKind};
 
 use futures_util::StreamExt;
@@ -98,6 +98,9 @@ enum Cmd {
     Deaf(bool),
     Watch(String, Feed, bool),
     Silence(String, bool),
+    /// Someone's voice, or the sound of their screen.
+    Volume(String, bool, f32),
+    Loud(f32),
     Video(bool),
     Noise(Noise),
     Share(Option<Source>),
@@ -154,6 +157,10 @@ impl Voice {
     pub fn watch(&self, user: &str, feed: Feed, on: bool) { let _ = self.cmd.send(Cmd::Watch(user.into(), feed, on)); }
     /// Mutes one person for us only.
     pub fn silence(&self, user: &str, on: bool) { let _ = self.cmd.send(Cmd::Silence(user.into(), on)); }
+    /// How loud someone's voice is for us, or their screen: 1 is as it comes.
+    pub fn volume(&self, user: &str, screen: bool, v: f32) { let _ = self.cmd.send(Cmd::Volume(user.into(), screen, v)); }
+    /// The same for everyone together, on top of that.
+    pub fn loud(&self, v: f32) { let _ = self.cmd.send(Cmd::Loud(v)); }
     /// Off while no video is on screen: the server stops sending it.
     pub fn show_video(&self, on: bool) { let _ = self.cmd.send(Cmd::Video(on)); }
     pub fn noise(&self, n: Noise) { let _ = self.cmd.send(Cmd::Noise(n)); }
@@ -213,7 +220,22 @@ pub fn devices() -> (Vec<String>, Vec<String>) {
     }
 }
 
+/// How loud everyone should be.
+pub(crate) struct Levels { all: f32, each: HashMap<(String, bool), f32> }
+impl Default for Levels { fn default() -> Self { Levels { all: 1.0, each: HashMap::new() } } }
+impl Levels {
+    fn set(&mut self, user: String, screen: bool, v: f32) { if v == 1.0 { self.each.remove(&(user, screen)); } else { self.each.insert((user, screen), v); } }
+    fn of(&self, user: &str, screen: bool) -> f32 { self.all * self.each.get(&(user.to_string(), screen)).copied().unwrap_or(1.0) }
+}
+
+/// Switches someone's sound on or off, and sets how loud it is.
+fn play(t: &livekit::webrtc::audio_track::RtcAudioTrack, on: bool, volume: f32) {
+    webrtc_sys::capture_filter::next_volume(volume);
+    t.set_enabled(on);
+}
+
 struct Shared {
+    levels: Levels,
     deaf: bool,
     silenced: HashSet<String>,
     /// Screens someone chose to watch. Their sound comes with them.
@@ -265,7 +287,7 @@ async fn run(url: String, token: String, key: Option<String>, mut opts: Options,
     let (mut media, mic) = Media::new(Out::Room(room.local_participant()), audio, opts, tx.clone()).await;
     let _ = tx.send(Event::Connected { mic });
 
-    let st = Arc::new(Mutex::new(Shared { deaf, silenced: HashSet::new(), watching: HashSet::new(), video: true }));
+    let st = Arc::new(Mutex::new(Shared { levels: Levels::default(), deaf, silenced: HashSet::new(), watching: HashSet::new(), video: true }));
     let mut readers: HashMap<TrackSid, tokio::task::JoinHandle<()>> = HashMap::new();
     let mut speaking: Vec<String> = vec![];
 
@@ -289,6 +311,8 @@ async fn run(url: String, token: String, key: Option<String>, mut opts: Options,
                     { let mut s = st.lock().unwrap(); if on { s.silenced.insert(u) } else { s.silenced.remove(&u) }; }
                     hearing(&room, &st)
                 }
+                Some(Cmd::Volume(u, screen, v)) => { st.lock().unwrap().levels.set(u, screen, v); hearing(&room, &st) }
+                Some(Cmd::Loud(v)) => { st.lock().unwrap().levels.all = v; hearing(&room, &st) }
                 Some(Cmd::Watch(u, f, on)) => {
                     { let mut s = st.lock().unwrap(); let k = (u.clone(), f); if on { s.watching.insert(k) } else { s.watching.remove(&k) }; }
                     for p in room.remote_participants().values().filter(|p| user_of(p.identity().as_str()) == u) {
@@ -316,7 +340,7 @@ async fn run(url: String, token: String, key: Option<String>, mut opts: Options,
                 Some(RoomEvent::TrackSubscribed { track, publication, participant }) => {
                     let user = user_of(participant.identity().as_str()).to_string();
                     match track {
-                        RemoteTrack::Audio(a) => if st.lock().unwrap().hears(&user) { a.enable() } else { a.disable() },
+                        RemoteTrack::Audio(a) => { let s = st.lock().unwrap(); play(&a.rtc_track(), s.hears(&user), s.levels.of(&user, publication.source() == TrackSource::ScreenshareAudio)) }
                         RemoteTrack::Video(v) => if let Some(f) = feed_of(publication.source()) {
                             if !st.lock().unwrap().video { publication.set_enabled(false) }
                             readers.insert(publication.sid(), tokio::spawn(read(v.rtc_track(), user, f, tx.clone())));
@@ -370,9 +394,11 @@ fn gone(user: &str, source: TrackSource, tx: &UnboundedSender<Event>, st: &Mutex
 fn hearing(room: &Room, st: &Mutex<Shared>) {
     let s = st.lock().unwrap();
     for p in room.remote_participants().values() {
-        let on = s.hears(user_of(p.identity().as_str()));
+        let id = p.identity();
+        let user = user_of(id.as_str());
+        let on = s.hears(user);
         for t in p.track_publications().values() {
-            if let Some(RemoteTrack::Audio(a)) = t.track() { if on { a.enable() } else { a.disable() } }
+            if let Some(RemoteTrack::Audio(a)) = t.track() { play(&a.rtc_track(), on, s.levels.of(user, t.source() == TrackSource::ScreenshareAudio)) }
         }
     }
 }

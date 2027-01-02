@@ -222,3 +222,74 @@ async fn packets_go_out_and_come_back() {
     let heard = talk(&mut s, Duration::from_secs(6)).await;
     assert!(heard[&0].contains(&"u1".into()) && heard[&1].contains(&"u0".into()), "a normal call afterwards has no sound: {heard:?}");
 }
+
+/// The other person's voice is as loud as chosen, in a direct call and through a server. Before they're switched
+/// on again, too, and for everyone together.
+async fn volumes(mut s: [Side; 2], who: &str) {
+    talk(&mut s, Duration::from_secs(5)).await;
+    // One of them is enough to hear.
+    s[1].0.mute(true);
+    s[0].0.loud(0.0);
+    let mut at = vec![];
+    for (each, all) in [(1.0, 1.0), (0.25, 1.0), (2.0, 1.0), (2.0, 0.25), (0.0, 1.0), (1.0, 1.0)] {
+        s[1].0.volume(who, false, each);
+        s[1].0.loud(all);
+        talk(&mut s, Duration::from_millis(1200)).await;
+        let l = tokio::task::spawn_blocking(|| speakers(600));
+        talk(&mut s, Duration::from_millis(900)).await;
+        at.push(l.await.unwrap());
+    }
+    let r: Vec<f32> = at.iter().map(|l| l / at[0]).collect();
+    println!("{at:?}");
+    assert!(at[0] > 1000.0 && (0.2..0.3).contains(&r[1]) && (1.6..2.2).contains(&r[2]) && (0.4..0.6).contains(&r[3]) && r[4] < 0.02 && (0.9..1.1).contains(&r[5]), "{at:?}");
+    // Kept while they're muted for us.
+    s[1].0.volume(who, false, 0.25);
+    s[1].0.silence(who, true);
+    talk(&mut s, Duration::from_millis(600)).await;
+    s[1].0.silence(who, false);
+    talk(&mut s, Duration::from_millis(900)).await;
+    let l = tokio::task::spawn_blocking(|| speakers(600));
+    talk(&mut s, Duration::from_millis(900)).await;
+    let l = l.await.unwrap() / at[0];
+    assert!((0.2..0.3).contains(&l), "{l}");
+    s.iter().for_each(|x| x.0.leave());
+    talk(&mut s, Duration::from_millis(500)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn each_person_as_loud_as_chosen() {
+    let _tone = Tone::start();
+    let s = [join("c0"), join("c1")];
+    s[0].0.roster(vec![("c1".into(), "u1".into())]);
+    s[1].0.roster(vec![("c0".into(), "u0".into())]);
+    volumes(s, "u0").await;
+    let token = |who: &str| livekit_api::access_token::AccessToken::with_api_key("devkey", "secret").with_identity(who)
+        .with_grants(livekit_api::access_token::VideoGrants { room_join: true, room: "volumes".into(), ..Default::default() }).to_jwt().unwrap();
+    let go = |who: &str| Voice::join("ws://127.0.0.1:7880".into(), token(who), None, Options { noise: Noise::Off, echo_cancellation: false, auto_gain: false, ..Default::default() });
+    volumes([go("u0"), go("u1")], "u0").await;
+}
+
+/// Nothing is heard until the key is down, and nothing that isn't loud enough.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn only_what_was_meant_is_heard() {
+    let _tone = Tone::start();
+    rl_voice::door(true, 0.0);
+    let mut s = [join("c0"), join("c1")];
+    s[0].0.roster(vec![("c1".into(), "u1".into())]);
+    s[1].0.roster(vec![("c0".into(), "u0".into())]);
+    talk(&mut s, Duration::from_secs(5)).await;
+    let hear = async |s: &mut [Side; 2]| {
+        talk(s, Duration::from_millis(900)).await;
+        let l = tokio::task::spawn_blocking(|| speakers(600));
+        talk(s, Duration::from_millis(900)).await;
+        l.await.unwrap()
+    };
+    let mut seen = vec![hear(&mut s).await];
+    for down in [true, false, true] { rl_voice::press(down); seen.push(hear(&mut s).await) }
+    // The tone peaks at a third of what's possible.
+    for least in [0.1, 0.9, 0.0] { rl_voice::door(false, least); seen.push(hear(&mut s).await) }
+    println!("{seen:?}");
+    assert!([0, 2, 5].iter().all(|i| seen[*i] < 30.0) && [1, 3, 4, 6].iter().all(|i| seen[*i] > 1000.0), "{seen:?}");
+}

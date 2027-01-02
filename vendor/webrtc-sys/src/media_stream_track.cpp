@@ -24,9 +24,15 @@
 #include "audio/remix_resample.h"
 #include "common_audio/include/audio_util.h"
 #include "livekit/media_stream.h"
+#include "rtc_base/thread.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/ref_counted_object.h"
 #include "rtc_base/time_utils.h"
+
+// Rusty Lobby: how loud the next track this thread switches on or off should be, or less than 0 to leave it.
+// The bindings above this crate keep the track to themselves, but switching it is within reach.
+static thread_local double lobby_volume = -1;
+extern "C" void lobby_next_volume(double v) { lobby_volume = v; }
 
 namespace livekit_ffi {
 
@@ -48,7 +54,17 @@ bool MediaStreamTrack::enabled() const {
 }
 
 bool MediaStreamTrack::set_enabled(bool enable) const {
-  return track_->set_enabled(enable);
+  double volume = lobby_volume;
+  lobby_volume = -1;
+  bool changed = track_->set_enabled(enable);
+  if (volume >= 0 && track_->kind() == webrtc::MediaStreamTrackInterface::kAudioKind) {
+    webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> track = track_;
+    rtc_runtime_->signaling_thread()->BlockingCall([track, volume] {
+      auto* source = static_cast<webrtc::AudioTrackInterface*>(track.get())->GetSource();
+      if (source) source->SetVolume(volume);
+    });
+  }
+  return changed;
 }
 
 TrackState MediaStreamTrack::state() const {

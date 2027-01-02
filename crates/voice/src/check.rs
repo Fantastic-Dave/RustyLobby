@@ -36,6 +36,8 @@ pub enum CheckEvent {
 
 enum Cmd {
     Record,
+    /// Only how loud it is, until told otherwise. Nothing is kept.
+    Listen(Noise),
     Play(Noise),
     Stop,
 }
@@ -54,6 +56,7 @@ impl Check {
         (Check { cmd }, events)
     }
     pub fn record(&self) { let _ = self.cmd.send(Cmd::Record); }
+    pub fn listen(&self, n: Noise) { let _ = self.cmd.send(Cmd::Listen(n)); }
     pub fn play(&self, n: Noise) { let _ = self.cmd.send(Cmd::Play(n)); }
     pub fn stop(&self) { let _ = self.cmd.send(Cmd::Stop); }
 }
@@ -117,6 +120,7 @@ async fn serve(cmds: &mut UnboundedReceiver<Cmd>, tx: &UnboundedSender<CheckEven
     open(false);
     let mut take: Option<Arc<mic::Take>> = None;
     let mut recording: Option<Instant> = None;
+    let mut listening = false;
     let mut playing: Option<tokio::task::JoinHandle<()>> = None;
     let mut tick = tokio::time::interval(Duration::from_millis(80));
     loop {
@@ -126,16 +130,25 @@ async fn serve(cmds: &mut UnboundedReceiver<Cmd>, tx: &UnboundedSender<CheckEven
                 // Whatever is asked for, what was going on ends.
                 if let Some(p) = playing.take() { p.abort(); say(CheckEvent::Stopped) }
                 let _ = play_line.sender().set_track(None);
-                if recording.take().is_some() { let _ = mic::kept(); let _ = mic_line.sender().set_track(None); open(false) }
+                if std::mem::take(&mut listening) | recording.take().is_some() { let _ = mic::kept(); let _ = mic_line.sender().set_track(None); open(false) }
                 match c {
                     None => return Ok(()),
                     Some(Cmd::Stop) => {}
+                    Some(Cmd::Listen(n)) => {
+                        // What the filter leaves is what has to be loud enough.
+                        mic::set(n);
+                        open(true);
+                        mic_line.sender().set_track(Some(rt.pc_factory().create_device_audio_track("check-mic").into())).map_err(text)?;
+                        mic::meter();
+                        listening = true;
+                    }
                     Some(Cmd::Record) => {
+                        mic::set(Noise::Off);
                         take = None;
                         open(true);
                         mic_line.sender().set_track(Some(rt.pc_factory().create_device_audio_track("check-mic").into())).map_err(text)?;
                         mic::keep();
-                        mic::level();
+                        mic::meter();
                         recording = Some(Instant::now());
                     }
                     Some(Cmd::Play(n)) => if let Some(t) = take.clone() {
@@ -161,9 +174,10 @@ async fn serve(cmds: &mut UnboundedReceiver<Cmd>, tx: &UnboundedSender<CheckEven
                 let _ = play_line.sender().set_track(None);
                 say(CheckEvent::Stopped)
             }
-            _ = tick.tick(), if recording.is_some() => {
+            _ = tick.tick(), if listening || recording.is_some() => {
+                if listening { say(CheckEvent::Recording(mic::meter(), 0)); continue }
                 let gone = recording.map_or(0, |r| r.elapsed().as_millis() as u32);
-                if gone < SECONDS * 1000 { say(CheckEvent::Recording(mic::level(), SECONDS - gone / 1000)); continue }
+                if gone < SECONDS * 1000 { say(CheckEvent::Recording(mic::meter(), SECONDS - gone / 1000)); continue }
                 recording = None;
                 let _ = mic_line.sender().set_track(None);
                 open(false);

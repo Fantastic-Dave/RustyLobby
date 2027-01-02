@@ -1,6 +1,6 @@
 //! Joins a room on `livekit-server --dev` with real sound devices, to try the microphone:
 //! `talk room name off|basic|light|strong|...|listen|share seconds`, with a speaker name in TALK_SPEAKER.
-use rl_voice::{mic_level, Event, Feed, Kind, Noise, Options, Source, SourceKind, Voice};
+use rl_voice::{mic_meter, Event, Feed, Kind, Noise, Options, Source, SourceKind, Voice};
 use std::time::{Duration, Instant};
 
 #[tokio::main]
@@ -26,7 +26,7 @@ async fn main() {
             Ok(None) => return,
             _ => {}
         }
-        println!("{} level {:.2}", a[2], mic_level());
+        println!("{} level {:.2}", a[2], mic_meter());
     }
     v.leave();
 }

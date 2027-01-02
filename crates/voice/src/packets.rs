@@ -39,7 +39,7 @@ pub struct Line {
 pub struct Ear(Arc<Mutex<Hearing>>);
 
 #[derive(Default)]
-struct Hearing { deaf: bool, silenced: HashSet<u32>, people: HashMap<u32, Person> }
+struct Hearing { deaf: bool, levels: crate::Levels, silenced: HashSet<u32>, people: HashMap<u32, Person> }
 
 impl Ear {
     pub fn hear(&self, p: Packet) {
@@ -50,13 +50,18 @@ impl Ear {
     fn mix(&self, out: &mut [i16]) {
         let mut sum = [0i32; TEN];
         let mut any = false;
-        let mut h = self.0.lock().unwrap();
-        for p in h.people.values_mut() {
-            if let Some(x) = p.next() { any = true; for (s, v) in sum.iter_mut().zip(x) { *s += v as i32 } }
+        let mut g = self.0.lock().unwrap();
+        let h = &mut *g;
+        for (who, p) in &mut h.people {
+            let Some(x) = p.next() else { continue };
+            any = true;
+            // Most people are left as they are, and then nothing has to be looked up or worked out.
+            let v = if h.levels.each.is_empty() { h.levels.all } else { h.levels.of(&who.to_string(), false) };
+            if v == 1.0 { for (s, x) in sum.iter_mut().zip(x) { *s += x as i32 } } else { for (s, x) in sum.iter_mut().zip(x) { *s += (x as f32 * v) as i32 } }
         }
         // Someone who left mustn't keep a decoder.
         h.people.retain(|_, p| p.heard.elapsed() < Duration::from_secs(60));
-        drop(h);
+        drop(g);
         if any { for (o, s) in out.iter_mut().zip(sum) { *o = soft(s) } }
     }
     fn talking(&self) -> Vec<u32> {
@@ -317,6 +322,8 @@ pub(crate) async fn run(line: Line, opts: Options, mut cmds: UnboundedReceiver<C
                     let mut h = ear.0.lock().unwrap();
                     if on { h.silenced.insert(n); h.people.remove(&n); } else { h.silenced.remove(&n); }
                 },
+                Some(Cmd::Volume(u, _, v)) => ear.0.lock().unwrap().levels.set(u, false, v),
+                Some(Cmd::Loud(v)) => ear.0.lock().unwrap().levels.all = v,
                 Some(Cmd::Noise(n)) => { mic::set(n); noise = n; lib::sound_options(opts.echo_cancellation, opts.auto_gain, n == Noise::Basic) }
                 Some(Cmd::Camera(Some(_))) => { let _ = tx.send(Event::Filming(false)); let _ = tx.send(Event::Problem("This network only has voice".into())); }
                 Some(Cmd::Share(Some(_))) => { let _ = tx.send(Event::Sharing(false)); let _ = tx.send(Event::Problem("This network only has voice".into())); }
@@ -399,6 +406,18 @@ mod tests {
             // Nothing is left, and nobody counts as talking.
             assert!(ear.talking().is_empty());
         }
+    }
+
+    #[test]
+    fn everyone_as_loud_as_wanted() {
+        let play = |each: f32, all: f32| {
+            let ear = Ear::default();
+            { let mut h = ear.0.lock().unwrap(); h.levels.set("1".into(), false, each); h.levels.all = all; }
+            for x in talk(400) { ear.hear(Packet { who: 1, ..x }) }
+            (0..30).map(|_| { let mut x = [0; TEN]; ear.mix(&mut x); loud(&x) }).fold(0.0, f32::max)
+        };
+        let usual = play(1.0, 1.0);
+        for (each, all, want) in [(0.5, 1.0, 0.5), (1.0, 2.0, 2.0), (2.0, 0.25, 0.5), (0.0, 1.0, 0.0)] { let got = play(each, all) / usual; assert!((got - want).abs() < 0.03, "{each} {all}: {got}") }
     }
 
     #[test]
