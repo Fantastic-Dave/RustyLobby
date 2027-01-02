@@ -11,16 +11,60 @@ impl rl_core::vault::KeyStore for Keys {
     fn seal(&self, key: &[u8]) -> Result<Vec<u8>, String> {
         // A name of its own each time, so a failed change never destroys the key still in use.
         let name = format!("vault-{}", rl_core::now_ms());
-        keyring::Entry::new("Rusty Lobby", &name).and_then(|e| e.set_secret(key)).map_err(|e| e.to_string())?;
+        secrets::put(&name, key)?;
         Ok(name.into_bytes())
     }
     fn open(&self, sealed: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
         let name = String::from_utf8_lossy(sealed);
-        keyring::Entry::new("Rusty Lobby", &name).and_then(|e| e.get_secret()).map(Into::into).map_err(|e| format!("The system's key storage didn't answer: {e}"))
+        secrets::get(&name).map(Into::into).map_err(|e| format!("The system's key storage didn't answer: {e}"))
     }
     fn forget(&self, sealed: &[u8]) {
-        if let Ok(e) = keyring::Entry::new("Rusty Lobby", &String::from_utf8_lossy(sealed)) { let _ = e.delete_credential(); }
+        let _ = secrets::delete(&String::from_utf8_lossy(sealed));
     }
+}
+
+#[cfg(windows)]
+mod secrets {
+    fn entry(name: &str) -> keyring::Result<keyring::Entry> { keyring::Entry::new("Rusty Lobby", name) }
+    pub fn put(name: &str, v: &[u8]) -> Result<(), String> { entry(name).and_then(|e| e.set_secret(v)).map_err(|e| e.to_string()) }
+    pub fn get(name: &str) -> Result<Vec<u8>, String> { entry(name).and_then(|e| e.get_secret()).map_err(|e| e.to_string()) }
+    pub fn delete(name: &str) -> Result<(), String> { entry(name).and_then(|e| e.delete_credential()).map_err(|e| e.to_string()) }
+}
+
+#[cfg(not(windows))]
+mod secrets {
+    use secret_service::{EncryptionType, Error, Item, SecretService};
+    use std::{collections::HashMap, future::Future};
+
+    /// What the keyring crate wrote up to 0.5.1, so keys from then are still found.
+    fn looks(name: &str) -> HashMap<&str, &str> { HashMap::from([("target", "default"), ("service", "Rusty Lobby"), ("username", name)]) }
+
+    /// On a thread of its own, as this is also called from inside the async runtime.
+    fn wait<T: Send>(f: impl Future<Output = Result<T, Error>> + Send) -> Result<T, String> {
+        std::thread::scope(|s| s.spawn(|| crate::app::rt().block_on(f)).join()).map_err(|_| "it stopped".to_string())?.map_err(|e| e.to_string())
+    }
+    // Encrypted on the way, as other programs can listen in on the desktop's message bus.
+    async fn open() -> Result<SecretService<'static>, Error> { SecretService::connect(EncryptionType::Dh).await }
+    async fn find<'a>(s: &'a SecretService<'_>, name: &str) -> Result<Item<'a>, Error> {
+        let mut r = s.search_items(looks(name)).await?;
+        if let Some(i) = r.unlocked.pop() { return Ok(i) }
+        let i = r.locked.pop().ok_or(Error::NoResult)?;
+        i.unlock().await?;
+        Ok(i)
+    }
+
+    pub fn put(name: &str, v: &[u8]) -> Result<(), String> {
+        wait(async {
+            let s = open().await?;
+            let c = s.get_default_collection().await?;
+            if c.is_locked().await? { c.unlock().await? }
+            let mut a = looks(name);
+            a.insert("application", "rust-keyring");
+            c.create_item(&format!("Rusty Lobby, {name}"), a, v, true, "application/octet-stream").await.map(drop)
+        })
+    }
+    pub fn get(name: &str) -> Result<Vec<u8>, String> { wait(async { let s = open().await?; let i = find(&s, name).await?; i.get_secret().await }) }
+    pub fn delete(name: &str) -> Result<(), String> { wait(async { let s = open().await?; let i = find(&s, name).await?; i.delete().await }) }
 }
 
 /// Runs before anything else in the process.

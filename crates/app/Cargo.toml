@@ -39,7 +39,8 @@ slint = { version = "1.19", default-features = false, features = ["std", "unstab
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
-keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
+# Used directly, as the keyring crate still brings a D-Bus library with known holes.
+secret-service = { version = "5.2", default-features = false, features = ["rt-tokio-crypto-rust"] }
 
 # Skia has no build for the static C runtime that WebRTC needs on Windows, so FemtoVG draws there.
 [target.'cfg(windows)'.dependencies]
