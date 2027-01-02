@@ -22,6 +22,8 @@ Everything is on the [releases page](https://github.com/Fantastic-Dave/RustyLobb
 - Friends, profiles, roles, invites, kicks, bans and time-outs. Creating servers and channels.
 - Voice channels and private calls, with your camera, echo cancellation and muting one person just for you.
 - Noise cancelling that runs on your device (see below).
+- Push to talk with a key or mouse button that also works while a game is in front, a big button for it on the call screen, and a key to mute and unmute. Or be heard only when you're loud enough, set with a live bar. See [when others hear you](#when-others-hear-you).
+- A volume for each person, each shared screen and everyone together, up to twice as loud. It stays as you set it.
 - Watching and sharing screens, up to 1440p or 60 fps, with the sound of other programs.
 - Fluxer's stages, with raising a hand, invites to speak and the moderator's side of both.
 - Fluxer's direct (peer-to-peer) calls. The app asks first, because the others can see your IP address.
@@ -77,6 +79,15 @@ Settings, *Proxy, Tor and VPN*. What you choose covers every network, pictures a
 - Calls can't go through a proxy, so they're off while one is set. You can allow them outside it, which shows your real IP address. Mumble is the exception: its voice goes through the proxy with everything else, a little less smoothly.
 - With only an interface chosen, a call's own server is still looked up through your system's DNS.
 - Links open in your browser, which has settings of its own.
+
+## When others hear you
+
+Choose it under Settings, or from the menu in a call. The choice counts on every network, Mumble included.
+
+Keys work on Windows and on Linux with X11 whatever program is in front. The app isn't a keyboard hook: during a call it asks the system about the keys you chose and no others, keeps nothing, and the key still does what it does in the game. Two limits:
+
+- Wayland keeps the keys of other programs to itself, so there the key works only while Rusty Lobby is in front.
+- Windows can keep keys from the app while a program that runs as administrator is in front.
 
 ## Noise cancelling
 

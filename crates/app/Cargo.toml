@@ -39,6 +39,7 @@ slint = { version = "1.19", default-features = false, features = ["std", "unstab
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+x11rb = { version = "0.13", default-features = false }
 # Used directly, as the keyring crate still brings a D-Bus library with known holes.
 secret-service = { version = "5.2", default-features = false, features = ["rt-tokio-crypto-rust"] }
 
@@ -46,7 +47,7 @@ secret-service = { version = "5.2", default-features = false, features = ["rt-to
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_SystemServices", "Win32_Security"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_SystemServices", "Win32_Security", "Win32_UI_Input_KeyboardAndMouse"] }
 slint = { version = "1.19", default-features = false, features = ["std", "unstable-fontique-012", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "system-tray", "unstable-winit-030"] }
 
 [target.'cfg(target_os = "android")'.dependencies]

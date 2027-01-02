@@ -67,11 +67,11 @@ The gaps people coming from Discord would notice first.
 
 ## 2. Calls
 
-- [ ] Push to talk and toggle to talk, with a key that works in other programs. *All, desktop*
-- [ ] Push to talk button on phones. *All*
-- [ ] Volume for each person, and for everything. *All*
-- [ ] How loud you need to be before others hear you, with a live meter. *All*
-- [ ] Volume of a shared screen, apart from its owner's voice. *Fluxer, Stoat*
+- [x] Push to talk and toggle to talk, with a key that works in other programs. *All, desktop*
+- [x] Push to talk button on phones. *All*
+- [x] Volume for each person, and for everything. *All*
+- [x] How loud you need to be before others hear you, with a live meter. *All*
+- [x] Volume of a shared screen, apart from its owner's voice. *Fluxer, Stoat*
 - [ ] Connection quality: delay, lost packets and bit rate, for each person. *All*
 - [ ] Adapt camera and screen sharing to a slow connection by itself. *Fluxer, Stoat*
 - [ ] Encode and decode video on the graphics card, and newer codecs (H.264, AV1). *Fluxer, Stoat*

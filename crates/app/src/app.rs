@@ -84,6 +84,8 @@ pub struct Call {
     pub silenced: HashSet<Id>,
     pub frames: HashMap<(Id, Feed), slint::Image>,
     pub big: Option<(Id, Feed)>,
+    /// What the call was told about each person, and about their screen.
+    pub volumes: HashMap<(Id, bool), f32>,
     /// Tells a stale connection's events from the current one's.
     pub serial: u64,
 }
@@ -185,6 +187,16 @@ pub struct App {
     pub view_serial: u64,
     /// From a notification, for when its network is connected.
     pub want: Option<String>,
+    /// Looks for the chosen keys during a call.
+    pub keys: Option<crate::talk::Watch>,
+    pub choosing: Option<crate::talk::Choosing>,
+    /// The microphone, open for the level bar.
+    pub ear: Option<(rl_voice::Check, u64)>,
+    pub metering: bool,
+    /// The button on screen is held to talk.
+    pub held: bool,
+    /// That page was opened from the call's menu.
+    pub from_call: bool,
 }
 
 #[derive(Default)]
@@ -234,13 +246,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
         if c && !a && t.eq_ignore_ascii_case("v") { return weak.upgrade().is_some_and(|u| typing(&u)) && platform::paste() }
         crate::everyday::shortcut(&t, c, a, s).map(|w| later(move |x| x.act("hot", w, ""))).is_some()
     });
+    ui.on_seen_key(|t, down| later(move |a| a.seen_key(&t, down)));
     ui.on_message_menu(|m| later(move |app| app.message_menu(&m.id)));
     ui.on_pick_chip(|c| later(move |app| app.pick_chip(&c.insert)));
     let handle = ui.clone_strong();
     let mut app = App {
         ui, store, vault, accs: vec![], next: 1, pics: Pics::new(rl_core::rest::media_client()), http, server: None, channel: None, last_channel: HashMap::new(), closed: HashSet::new(), loading: false, list: None, context: None, files: vec![], pending: vec![],
         reveal: HashSet::new(), fresh: None, call: None, waiting_call: None, check: None, serial: 0, menu: vec![], form: None, picker: None, login: LoginFlow::default(), host: String::new(), typed_at: None, toast_serial: 0, api: vec![], api_all: vec![], api_net: Net::FLUXER, api_open: None, models, cache: HashMap::new(), pic_timer: false, save_soon: false, video_on: true, locked: false, asking: false, picking: false, left: None,
-        known: vec![], hooks: vec![], passed: Default::default(), plugin_open: String::new(), add_fields: vec![], form_fields: vec![], last_target: Target::default(), reading: String::new(), conn: Default::default(), conn_pass: String::new(), want_plugin: false, drafts: HashMap::new(), drafts_soon: false, past: vec![], at: 0, found: vec![], gaps: HashMap::new(), focus: None, target: None, newer: false, uploading: false, view: vec![], view_at: 0, view_serial: 0, want: None,
+        known: vec![], hooks: vec![], passed: Default::default(), plugin_open: String::new(), add_fields: vec![], form_fields: vec![], last_target: Target::default(), reading: String::new(), conn: Default::default(), conn_pass: String::new(), want_plugin: false, drafts: HashMap::new(), drafts_soon: false, past: vec![], at: 0, found: vec![], gaps: HashMap::new(), focus: None, target: None, newer: false, uploading: false, view: vec![], view_at: 0, view_serial: 0, want: None, keys: None, choosing: None, ear: None, metering: false, held: false, from_call: false,
     };
     app.apply_theme(true);
     app.load_plugins();
@@ -508,11 +521,15 @@ impl App {
         self.ui.set_reader_open(false);
         self.ui.set_find_open(false);
         self.ui.set_view_open(false);
+        self.ui.set_mix_open(false);
+        self.ear = None;
+        self.pressed(false);
         self.ui.set_lock_note("".into());
         self.ui.set_locked(true);
         self.lock_ui();
     }
 
+    pub fn locked(&self) -> bool { self.locked }
     /// Nothing can be given to the app now.
     pub fn covered(&self) -> bool { self.locked || self.ui.get_page() != "chat" }
 
@@ -1203,6 +1220,7 @@ impl App {
                 let i = d();
                 let on = !c.silenced.contains(&id);
                 v.push((if on { "Mute for me" } else { "Unmute for me" }, false, Box::new(move |x| if let Some(c) = &mut x.call { if on { c.silenced.insert(i.clone()); } else { c.silenced.remove(&i); } if let Some(v) = &c.voice { v.silence(&i, on) } })));
+                v.extend(self.volume_entry(acc, &id));
             }
         }
         self.stage_menu(acc, &id, &mut v);
@@ -1293,6 +1311,8 @@ impl App {
     pub fn end_call(&mut self) {
         self.waiting_call = None;
         let Some(c) = self.call.take() else { return };
+        self.stop_talk();
+        self.ui.set_mix_open(false);
         if let Some(v) = &c.voice { v.leave() }
         if let Some(cl) = self.client(c.acc) { cl.voice_leave() }
         platform::share_stopped();
@@ -1568,6 +1588,13 @@ impl App {
             "camera" => self.toggle_camera(),
             "hand" => self.hand(),
             "call-menu" => self.call_menu(),
+            "talk" => self.pressed(!a.is_empty()),
+            "talk-page" => { self.from_call = self.ui.get_page() == "call"; self.talk_ui(); self.ui.set_page("talk".into()) }
+            "talk-set" => self.talk_set(a, b),
+            "key-pick" => self.choose_key(a == "talk"),
+            "form-gone" => self.form_gone(),
+            "mix-open" => self.open_mix(),
+            "mix" => self.mix(a, b.parse().unwrap_or(1.0)),
             "noise-menu" => self.noise_menu(),
             "noise" => self.pick_noise(a),
             "compare" => self.compare(),
@@ -1601,6 +1628,7 @@ impl App {
                 self.run(x, "", |cl| async move { cl.decline_call(&c, &me).await })
             },
             "back" => { self.home(); if !self.accs.is_empty() && (self.channel.is_none() || a == "nav") { self.ui.set_chat_open(false) } self.render() }
+            "talk-back" => self.ui.set_page(if self.from_call && self.call.is_some() { "call" } else { "settings" }.into()),
             "back-settings" => self.ui.set_page("settings".into()),
             "add-reset" => { self.login.serial += 1; self.ui.set_add_step(0); self.ui.set_add_note("".into()); self.ui.set_busy(false) }
             "host" => self.host = a.trim().into(),
@@ -1734,7 +1762,8 @@ impl App {
             // Android's Back and the Escape key: undo one step at a time.
             "go-back" => {
                 if self.locked || self.ui.get_page() == "lock" && !self.ui.get_form_open() { if a == "leave" { platform::background() } return }
-                if self.ui.get_view_open() && !self.ui.get_form_open() && !self.ui.get_menu_open() { self.ui.set_view_open(false) }
+                if self.ui.get_mix_open() { self.ui.set_mix_open(false) }
+                else if self.ui.get_view_open() && !self.ui.get_form_open() && !self.ui.get_menu_open() { self.ui.set_view_open(false) }
                 else if self.ui.get_find_open() { self.ui.set_find_open(false) }
                 else if self.ui.get_picker_open() { self.ui.set_picker_open(false) }
                 else if self.ui.get_reader_open() && !self.ui.get_menu_open() { self.ui.set_reader_open(false) }
@@ -1744,6 +1773,7 @@ impl App {
                 else if self.call.as_ref().is_some_and(|c| c.big.is_some()) && self.ui.get_page() == "call" { self.act("unwatch", "", "") }
                 else if self.ui.get_page() == "lock" { if a == "leave" { platform::background() } }
                 else if self.ui.get_page() == "console" { if self.api_open.is_some() { self.act("api-close", "", "") } else { self.act("back-settings", "", "") } }
+                else if self.ui.get_page() == "talk" { self.act("talk-back", "", "") }
                 else if matches!(self.ui.get_page().as_str(), "plugins" | "connection" | "notices") { self.act("back-settings", "", "") }
                 else if self.ui.get_page() == "plugin" { self.act("plugins", "", "") }
                 else if self.list.is_some() { self.act("close-list", "", "") }
@@ -1797,7 +1827,7 @@ impl App {
                     set(x, Some(f[0].clone()))
                 }))
             }
-            "page" => self.check_video(),
+            "page" => { self.page_changed(); self.check_video(); self.meter() }
             "toast-close" => self.ui.set_toast("".into()),
             _ => log::warn!("no action called {verb}"),
         }
@@ -1815,6 +1845,7 @@ impl App {
             self.ui.set_locked(false);
         }
         self.check_video();
+        self.meter();
         self.apply_theme(false);
         self.render();
         self.mark_read()
@@ -1831,6 +1862,9 @@ impl App {
         // Android closes the camera of an app that isn't on screen.
         if cfg!(target_os = "android") { if let Some(v) = self.call.as_ref().filter(|c| c.filming).and_then(|c| c.voice.as_ref()) { v.camera(None) } }
         self.check_video();
+        self.meter();
+        // A finger on the button doesn't come up once another app is in front.
+        if cfg!(target_os = "android") { self.pressed(false) }
         plugin::flush_all();
         self.save_drafts();
         self.flush()
@@ -1965,7 +1999,7 @@ fn build_body(names: &[String], vals: &[String], method: &str) -> Result<Option<
     Ok(if o.is_empty() && method == "DELETE" { None } else { Some(o.into()) })
 }
 
-fn platform_focused(ui: &Ui) -> bool {
+pub fn platform_focused(ui: &Ui) -> bool {
     #[cfg(target_os = "android")]
     { let _ = ui; platform::visible() }
     #[cfg(not(target_os = "android"))]

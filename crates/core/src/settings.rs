@@ -103,6 +103,11 @@ pub struct PluginChoice {
     pub settings: crate::plugin::api::Values,
 }
 
+/// A key or mouse button, as this system numbers it. Where other programs' keys are out of reach, as text instead.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Key { pub code: u32, pub text: String, pub name: String }
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -130,6 +135,15 @@ pub struct Settings {
     noise_suppression: Option<bool>,
     pub echo_cancellation: bool,
     pub auto_gain: bool,
+    /// Heard only while a key or button is held.
+    pub push: bool,
+    pub talk_key: Key,
+    pub mute_key: Key,
+    /// How loud it has to be to be heard, from 0 to 1.
+    pub least: f32,
+    /// Everyone's, and then each person's in percent, by place. Only those that were changed.
+    pub volume: f32,
+    pub volumes: std::collections::BTreeMap<String, u16>,
     pub mic: String,
     pub speaker: String,
     /// Which camera, empty for the first.
@@ -147,7 +161,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, notices: Default::default(), keep_drafts: true, font_scale: 1.0, noise: Noise::default(), noise_suppression: None, echo_cancellation: true, auto_gain: true, mic: String::new(), speaker: String::new(), camera: String::new(), stay: true, lock_after: 60, share_fps: 30, share_height: 1080, share_audio: true, connection: Connection::default(), plugins: vec![] }
+        Settings { accounts: vec![], trusted_sites: vec![], theme: "dark".into(), seasonal: true, seasonal_effects: true, season_preview: None, load_images: true, notifications: true, notices: Default::default(), keep_drafts: true, font_scale: 1.0, noise: Noise::default(), noise_suppression: None, echo_cancellation: true, auto_gain: true, push: false, talk_key: Key::default(), mute_key: Key::default(), least: 0.0, volume: 1.0, volumes: Default::default(), mic: String::new(), speaker: String::new(), camera: String::new(), stay: true, lock_after: 60, share_fps: 30, share_height: 1080, share_audio: true, connection: Connection::default(), plugins: vec![] }
     }
 }
 

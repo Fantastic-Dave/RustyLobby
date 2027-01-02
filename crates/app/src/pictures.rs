@@ -6,6 +6,7 @@ use slint::{Image, ModelRc, VecModel};
 use std::{ops::Bound, sync::atomic::Ordering, time::Duration};
 
 /// The most one attached file may have. Most servers allow far less, and say so themselves.
+#[cfg(not(target_os = "android"))]
 pub const MAX_FILE: u64 = 500 << 20;
 
 pub struct Attached { pub part: FilePart, pub pic: Option<Image>, id: u64 }

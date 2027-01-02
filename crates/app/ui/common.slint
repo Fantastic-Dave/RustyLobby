@@ -179,6 +179,29 @@ export component Toggle inherits Rectangle {
     TouchArea { mouse-cursor: pointer; clicked => { root.toggled(!root.on); } }
 }
 
+/// From nothing to `most`. Stops for a moment at 1, where everything is as it comes.
+export component Slider inherits Rectangle {
+    in property <float> value;
+    in property <float> most: 2;
+    in property <string> label;
+    /// How loud it is now, drawn inside. Less than 0 for none.
+    in property <float> level: -1;
+    callback moved(float);
+    height: 40px;
+    accessible-role: slider; accessible-label: root.label; accessible-value: round(root.value * 100); accessible-value-minimum: 0; accessible-value-maximum: root.most * 100; accessible-value-step: 5;
+    accessible-action-increment => { root.moved(min(root.most, root.value + 0.05)); }
+    accessible-action-decrement => { root.moved(max(0, root.value - 0.05)); }
+    property <length> room: self.width - 22px;
+    function at(x: length) { let v = max(0, min(1, (x - 11px) / root.room)) * root.most; root.moved(root.most > 1 && abs(v - 1) < 0.05 ? 1 : v); }
+    Rectangle { x: 11px; width: root.room; height: root.level >= 0 ? 14px : 6px; border-radius: self.height / 2; background: Theme.input; clip: true;
+        if root.level < 0: Rectangle { x: 0; width: parent.width * min(1, root.value / root.most); background: Theme.accent; }
+        if root.level >= 0: Rectangle { x: 0; width: parent.width * min(1, root.level / root.most); background: root.level >= root.value ? Theme.good : Theme.muted; }
+    }
+    if root.most > 1: Rectangle { x: 11px + root.room / root.most - 1px; width: 2px; height: 14px; background: Theme.muted; opacity: 0.6; }
+    Rectangle { x: root.room * min(1, root.value / root.most); width: 22px; height: 22px; border-radius: 11px; background: Theme.text; border-width: 3px; border-color: Theme.side; }
+    TouchArea { mouse-cursor: pointer; moved => { root.at(self.mouse-x); } pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.at(self.mouse-x); } } }
+}
+
 /// kind: 0 text, 1 on or off, 2 one of several, 3 text with suggestions
 export struct FormField { id: string, label: string, value: string, secret: bool, hint: string, kind: int, note: string }
 

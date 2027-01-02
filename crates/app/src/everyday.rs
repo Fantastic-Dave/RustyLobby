@@ -113,6 +113,7 @@ impl App {
         let p = place(&a, "");
         self.drafts.retain(|k, _| !k.starts_with(&p));
         self.store.data.notices.rules.retain(|k, _| !k.starts_with(&p));
+        self.store.data.volumes.retain(|k, _| !k.starts_with(&p));
         self.vault.set_drafts(self.vault.drafts().iter().filter(|(k, _)| !k.starts_with(&p)).map(|(k, v)| (k.clone(), v.clone())).collect());
     }
 

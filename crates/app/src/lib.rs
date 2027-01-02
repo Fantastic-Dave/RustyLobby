@@ -5,12 +5,15 @@ slint::include_modules!();
 pub mod app;
 mod calls;
 mod everyday;
+#[cfg(not(target_os = "android"))]
+mod keys;
 mod fonts;
 mod network;
 mod pics;
 mod pictures;
 mod plugins;
 mod render;
+mod talk;
 #[cfg(any(target_os = "android", test))]
 mod zip;
 #[cfg(any(target_os = "android", test))]

@@ -21,6 +21,7 @@ impl App {
         if let Some(m) = rl_voice::blocked().filter(|_| !packets) { return self.toast(&m) }
         self.ui.set_compare_open(false);
         self.stop_check();
+        self.ear = None;
         self.end_call();
         let Some(a) = self.acc(acc) else { return };
         let Some(c) = a.state.channels.get(&ch).cloned() else { return };
@@ -28,7 +29,7 @@ impl App {
         let ring: Vec<Id> = if c.server.is_none() && a.state.voice_in(&ch).is_empty() { c.recipients.iter().filter(|r| **r != a.state.me).cloned().collect() } else { vec![] };
         self.serial += 1;
         let role = if c.kind == ChannelKind::Stage { StageRole::Audience } else { StageRole::Speaker };
-        self.call = Some(Call { acc, channel: ch.clone(), voice: None, state: "Connecting…".into(), muted: !mic, deaf: false, sharing: false, filming: false, connection: None, direct: false, packets, lost: false, role, speaking: HashSet::new(), feeds: HashSet::new(), watching: HashSet::new(), silenced: HashSet::new(), frames: HashMap::new(), big: None, serial: self.serial });
+        self.call = Some(Call { acc, channel: ch.clone(), voice: None, state: "Connecting…".into(), muted: !mic, deaf: false, sharing: false, filming: false, connection: None, direct: false, packets, lost: false, role, speaking: HashSet::new(), feeds: HashSet::new(), watching: HashSet::new(), silenced: HashSet::new(), frames: HashMap::new(), big: None, volumes: HashMap::new(), serial: self.serial });
         self.waiting_call = Some((acc, ch.clone()));
         if let Some(a) = self.acc_mut(acc) { a.state.apply(Event::Ring { channel: ch.clone(), from: String::new(), ringing: false }) }
         self.ui.set_page("call".into());
@@ -69,6 +70,7 @@ impl App {
         call.big = None;
         call.sharing = false;
         call.filming = false;
+        call.volumes.clear();
         call.connection = g.connection.clone();
         call.direct = g.direct.is_some();
         let s = &self.store.data;
@@ -87,6 +89,7 @@ impl App {
             None => Voice::join(g.url, g.token, g.e2ee_key, o),
         };
         v.show_video(self.video_on);
+        v.loud(self.store.data.volume);
         call.voice = Some(v);
         platform::call_started(&g.channel);
         rt().spawn(async move {
@@ -103,11 +106,13 @@ impl App {
             }
         });
         self.voice_changed(acc);
+        self.apply_talk();
         self.render();
     }
 
     /// Someone joined, left or changed. Direct calls connect to whoever is there, and stages say who may speak.
     pub fn voice_changed(&mut self, acc: u32) {
+        if self.call.as_ref().is_some_and(|c| c.acc == acc) { self.send_volumes() }
         let Some(a) = self.acc(acc) else { return };
         let Some(c) = self.call.as_ref().filter(|c| c.acc == acc) else { return };
         let list = a.state.voice_in(&c.channel);
@@ -298,6 +303,7 @@ impl App {
 
     pub fn compare(&mut self) {
         if self.call.is_some() { return self.toast("Leave the call first. In a call you can switch filters right away from its menu.") }
+        self.ear = None;
         self.ui.set_compare_step(0);
         self.ui.set_compare_note("Talk for six seconds with your usual noise going, such as a fan, a keyboard or the TV. Then play it back through each filter. The recording stays in this app's memory and is gone when you close this.".into());
         self.ui.set_compare_open(true);
@@ -366,7 +372,9 @@ impl App {
         let name = Noise::ALL.iter().find(|n| n.0 == self.store.data.noise).map_or("", |n| n.1);
         let title = format!("Noise cancelling: {name}");
         let mut v: Vec<(&str, bool, MenuFn)> = vec![
+            ("Volumes", false, Box::new(|x| x.open_mix())),
             (&title, false, Box::new(|x| later_menu(|x| x.noise_menu(), x))),
+            ("When others hear me", false, Box::new(|x| x.act("talk-page", "", ""))),
         ];
         if !c.packets { v.push(("Choose a camera", false, Box::new(|x| x.camera_menu()))) }
         if stage {
@@ -417,7 +425,7 @@ impl App {
 /// Opens a second menu from the first one's choice.
 fn later_menu(f: impl FnOnce(&mut App) + 'static, _: &mut App) { crate::app::later(f) }
 
-fn noise(n: Noise) -> rl_voice::Noise {
+pub fn noise(n: Noise) -> rl_voice::Noise {
     use rl_voice::Noise as V;
     match n {
         Noise::Off => V::Off,

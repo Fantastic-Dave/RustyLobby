@@ -1,5 +1,5 @@
 import { ScrollView, ListView, AboutSlint } from "std-widgets.slint";
-import { Theme, Icon, IconButton, Btn, Avatar, Badge, Field, Toggle, PersonItem, PersonRow, Header, Section, Particles, FormField, FieldRow } from "common.slint";
+import { Theme, Icon, IconButton, Btn, Avatar, Badge, Field, Toggle, PersonItem, PersonRow, Header, Section, Particles, FormField, FieldRow, Slider } from "common.slint";
 import { MessageList, Composer, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip, FileRow } from "chat.slint";
 export { Theme, PersonItem, MsgItem, BlockItem, MediaItem, FileItem, EmbedItem, ReactItem, AnswerItem, Chip, FileRow, FormField }
 
@@ -8,6 +8,8 @@ export struct ServerItem { key: string, name: string, initials: string, icon: im
 export struct ChannelItem { id: string, name: string, kind: int, unread: bool, mentions: int, selected: bool, note: string, avatar: image, has-avatar: bool, initials: string, presence: int, speaking: bool, muted: bool, deaf: bool, live: bool, closed: bool, depth: int, quiet: bool, draft: bool }
 /// One noise filter in the comparison.
 export struct FilterRow { id: string, name: string, note: string, chosen: bool, playing: bool }
+/// How loud someone is. An empty ID is everyone.
+export struct MixItem { id: string, name: string, value: float }
 export struct MenuItem { id: string, label: string, danger: bool, chosen: bool }
 /// A place in the quick switcher. kind as in ChannelItem, and 50 for a server.
 export struct FindItem { kind: int, name: string, note: string, unread: bool, mentions: int, avatar: image, has-avatar: bool, initials: string }
@@ -332,6 +334,19 @@ export component App inherits Window {
     in property <bool> set-drafts;
 
     in-out property <bool> compare-open;
+    in-out property <bool> mix-open;
+    in-out property <[MixItem]> mix;
+    /// Only heard while a key or the button is held.
+    in property <bool> push;
+    /// It's held now.
+    in property <bool> talking;
+    in property <string> talk-key;
+    in property <string> mute-key;
+    in property <bool> keys-everywhere;
+    in property <float> least;
+    in property <float> level;
+    in property <float> volume-all: 1;
+    in property <string> set-talk;
     in property <[FilterRow]> compare-rows;
     /// 0 before recording, 1 during, 2 with something to play.
     in property <int> compare-step;
@@ -405,6 +420,8 @@ export component App inherits Window {
     callback act(string, string, string);
     /// A key with Ctrl, Alt and Shift. True when it's one of the shortcuts.
     pure callback hot(string, bool, bool, bool) -> bool;
+    /// Every key typed into the window, for where a key to talk can't be had any other way.
+    callback seen-key(string, bool);
     callback message-menu(MsgItem);
     callback pick-chip(Chip);
     public function to-end() { list.to-end(); }
@@ -425,14 +442,17 @@ export component App inherits Window {
     changed add-step => { keys.focus(); }
     changed menu-open => { keys.focus(); }
     changed locked => { keys.focus(); }
-    changed form-open => { keys.focus(); }
+    changed form-open => { keys.focus(); if !root.form-open { root.act("form-gone", "", ""); } }
+    changed mix-open => { keys.focus(); }
     changed picker-open => { keys.focus(); }
     changed find-open => { if !root.find-open { keys.focus(); if root.desktop && root.page == "chat" && root.composer-hint != "" { comp.focus(); } } }
     changed view-open => { keys.focus(); if !root.view-open { root.act("view-closed", "", ""); } }
     changed reader-open => { keys.focus(); }
     changed compare-open => { keys.focus(); if !root.compare-open { root.act("compare-close", "", ""); } }
     keys := FocusScope {
+        capture-key-released(e) => { if !root.keys-everywhere { root.seen-key(e.text, false); } reject }
         capture-key-pressed(e) => {
+            if !root.keys-everywhere && !e.repeat { root.seen-key(e.text, true); }
             if (e.modifiers.control || e.modifiers.alt) && root.hot(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift) { return accept; }
             reject
         }
@@ -644,6 +664,17 @@ export component App inherits Window {
                         }
                     }
                 }
+                if root.push && root.stage-role == 0: HorizontalLayout { alignment: center; padding-top: 12px;
+                    Rectangle { width: min(root.width - 28px, 420px); height: 64px; border-radius: 32px;
+                        background: root.muted ? Theme.card : root.talking ? Theme.good : Theme.accent;
+                        accessible-role: button; accessible-label: root.muted ? "Unmute" : "Hold to talk";
+                        Text { text: root.muted ? "You're muted. Tap to unmute." : root.talking ? "Others can hear you" : "Hold to talk" + (root.desktop && root.talk-key != "None" ? ", or hold " + root.talk-key : ""); color: root.muted ? Theme.text : root.talking ? white : Theme.on-accent; font-size: Theme.body; font-weight: 700; width: 90%; horizontal-alignment: center; overflow: elide; }
+                        hold := TouchArea { mouse-cursor: pointer; clicked => { if root.muted { root.act("mute", "", ""); } }
+                            property <bool> down: self.pressed;
+                            changed down => { root.act("talk", self.down && !root.muted ? "1" : "", ""); }
+                        }
+                    }
+                }
                 bar := HorizontalLayout {
                     // Seven buttons have to fit a narrow phone.
                     property <length> b: min(52px, (root.width - 28px - 6 * 8px) / 7);
@@ -767,6 +798,30 @@ export component App inherits Window {
                 } } }
             }
 
+            if root.page == "talk": VerticalLayout {
+                Header { title: "When others hear me"; back => { root.act("talk-back", "", ""); } }
+                ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; HorizontalLayout { alignment: center; VerticalLayout {
+                    width: min(root.wide ? root.width - 350px : root.width - 32px, 620px); alignment: start; spacing: 12px; padding-top: 12px; padding-bottom: 40px;
+                    HorizontalLayout { spacing: 8px;
+                        Btn { text: "As I talk"; primary: !root.push; horizontal-stretch: 1; clicked => { root.act("talk-set", "push", ""); } }
+                        Btn { text: root.desktop ? "While I hold a key" : "While I hold a button"; primary: root.push; horizontal-stretch: 1; clicked => { root.act("talk-set", "push", "1"); } }
+                    }
+                    if root.push && root.desktop: HorizontalLayout { spacing: 8px; Text { text: "Key to talk"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.talk-key; max-width: 260px; clicked => { root.act("key-pick", "talk", ""); } } }
+                    if root.push: Text { text: root.desktop ? "There's a button for it on the call screen too. Nothing you say is sent while neither is held." : "The button is on the call screen. Nothing you say is sent until you hold it."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+                    if !root.push: Toggle { label: "Only when I'm loud enough"; note: "Keeps out typing, breathing and people in the next room."; on: root.least > 0; toggled(b) => { root.act("talk-set", "least-on", b ? "1" : ""); } }
+                    if !root.push && root.least > 0: VerticalLayout { spacing: 2px;
+                        Slider { most: 1; value: root.least; level: root.level; label: "How loud I need to be"; moved(v) => { root.act("talk-set", "least", v); } }
+                        Text { text: "Talk as you normally do. The bar turns green when others would hear you. Move the handle until it stays grey in between."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+                    }
+                    if root.desktop: HorizontalLayout { spacing: 8px; Text { text: "Key to mute and unmute"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.mute-key; max-width: 260px; clicked => { root.act("key-pick", "mute", ""); } } }
+                    if root.desktop: Text { text: root.keys-everywhere ? "These keys work during a call, whatever program is in front. Only they are looked at, and nothing is recorded." : "These keys work during a call while this window is in front. Your desktop keeps the keys of other programs to itself."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+                    Rectangle { height: 8px; }
+                    Section { text: "How loud others are"; }
+                    HorizontalLayout { spacing: 10px; Slider { value: root.volume-all; label: "Everyone's volume"; horizontal-stretch: 1; moved(v) => { root.act("talk-set", "all", v); } } Text { width: 48px; text: round(root.volume-all * 100) + "%"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-alignment: right; } }
+                    Text { text: "For each person, open the call's menu and pick Volumes."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+                } } }
+            }
+
             if root.page == "notices": VerticalLayout {
                 Header { title: "Notifications"; back => { root.act("back-settings", "", ""); } }
                 ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off; HorizontalLayout { alignment: center; VerticalLayout {
@@ -838,6 +893,7 @@ export component App inherits Window {
                     if root.desktop: HorizontalLayout { Text { text: "Microphone"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-mic; max-width: 260px; clicked => { root.act("mic-menu", "", ""); } } }
                     if root.desktop: HorizontalLayout { Text { text: "Speakers"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-speaker; max-width: 260px; clicked => { root.act("speaker-menu", "", ""); } } }
                     HorizontalLayout { spacing: 8px; Text { text: "Camera"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: "Choose"; clicked => { root.act("camera-menu", "", ""); } } }
+                    HorizontalLayout { spacing: 8px; Text { text: "When others hear me"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-talk; max-width: 230px; clicked => { root.act("talk-page", "", ""); } } }
                     HorizontalLayout { spacing: 8px; Text { text: "Noise cancelling"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; } Btn { text: root.set-noise; clicked => { root.act("noise-menu", "", ""); } } }
                     Btn { text: "Compare filters on my voice"; clicked => { root.act("compare", "", ""); } }
                     Text { text: "Runs on this device. Your voice isn't sent anywhere else for it."; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
@@ -1050,6 +1106,24 @@ export component App inherits Window {
                 for f in root.form-fields: FieldRow { f: f; value <=> f.value; pick => { root.act("field-pick", "form", f.id); } accepted => { root.act("form", "", ""); } }
             } }
                 HorizontalLayout { padding: 14px; padding-left: 18px; padding-right: 18px; height: 72px; spacing: 8px; Btn { text: "Cancel"; horizontal-stretch: 1; clicked => { root.form-open = false; } } if root.form-button != "": Btn { text: root.form-button; primary: !root.form-danger; danger: root.form-danger; horizontal-stretch: 1; clicked => { root.act("form", "", ""); } } }
+            }
+        }
+    }
+
+    if root.mix-open: Rectangle {
+        background: #00000099;
+        TouchArea { clicked => { root.mix-open = false; } }
+        Rectangle {
+            y: root.wide ? (root.height - self.height) / 2 : root.height - self.height - root.bottom-gap;
+            width: root.wide ? 420px : root.width; height: min(root.height * 0.7, root.mix.length * 72px + 58px); background: Theme.side; border-radius: 14px; clip: true;
+            TouchArea { }
+            Text { x: 18px; y: 14px; text: "Volumes"; color: Theme.text; font-size: 17px * Theme.scale; font-weight: 700; }
+            Flickable { y: 46px; height: parent.height - 52px; content-height: root.mix.length * 72px;
+                for m[i] in root.mix: Rectangle { y: i * 72px; height: 72px; width: 100%;
+                    Text { x: 18px; y: 8px; width: parent.width - 90px; text: m.name; color: Theme.text; font-size: Theme.body; font-weight: m.id == "" ? 700 : 500; overflow: elide; }
+                    Text { x: parent.width - 78px; y: 8px; width: 60px; text: round(m.value * 100) + "%"; color: Theme.muted; font-size: Theme.body; horizontal-alignment: right; }
+                    Slider { x: 7px; y: 28px; width: parent.width - 14px; value: m.value; label: m.name + ", volume"; moved(v) => { m.value = v; root.act("mix", m.id, v); } }
+                }
             }
         }
     }

@@ -523,6 +523,7 @@ impl App {
         ui.set_set_plugins(match self.plugins_on() { 0 => "None on".into(), n => format!("{n} on").into() });
         ui.set_set_mic(or(&s.mic));
         ui.set_set_speaker(or(&s.speaker));
+        self.talk_ui()
     }
 }
 
